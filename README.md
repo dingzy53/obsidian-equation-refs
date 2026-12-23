@@ -64,6 +64,7 @@ In Live Preview, a reference shows its number until you move the cursor into it.
 - An equation gets a number only if at least one link anywhere in the vault points to it. A link from the same note counts. Embeds (`![[…]]`) don't count, because they aren't references.
 - Numbers are 1, 2, 3, … in document order, counting only numbered equations. The count restarts in each note.
 - `\tag{x}` is respected. References show `(x)`, and the equation doesn't use up a number.
+- References show a tag as plain text: `\tag{\text{A}}` or `\tag{\textbf{A}}` shows as `(A)`.
 - `\notag` or `\nonumber` keeps an equation unnumbered even if it is linked.
 - In Live Preview, a same-note `[[#^id]]` with no equation number shows as `#^id` instead of blank text.
 - Adding or removing a link anywhere updates the numbers in open notes automatically.

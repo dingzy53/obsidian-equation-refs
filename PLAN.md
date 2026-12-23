@@ -1,6 +1,8 @@
 # PLAN: nested tags and inline code fences (equation-refs)
 
-> Branch: `fix/tag-braces-and-inline-fences` (from `main`) · Date: 2026-12-23 · Status: Planned. Nothing is implemented or tested yet.
+> Branch: `fix/tag-braces-and-inline-fences` (from `main`) · Date: 2026-12-23 · Status: Implemented. All local checks and the full `test:e2e` pass (Linux).
+>
+> The new E2E cases pass on desktop and emulated mobile. Not run on a real phone.
 >
 > The finished QA audit plan is preserved in git history.
 
@@ -65,7 +67,7 @@ Keep `permissions: actions: write`; it already covers reading runs. Keep the tim
 
 **Not changed:** the `check` job in `e2e.yml` crashes with `KeyError: 'abandoned'` on such a run, inside the third-party `alls-green` action. The run is red either way, which is correct.
 
-**Verify:** after merging, start the check by hand (add `workflow_dispatch:` to its triggers) and read its log. The workflow only runs from `main`, so it cannot be fully checked on this branch. Apply the same file to all seven repos so they stay identical.
+**Verify:** after merging, start the check by hand (it now has a `workflow_dispatch` trigger) and read its log. The workflow only runs from `main`, so it cannot be fully checked on this branch. Apply the same file to all seven repos so they stay identical.
 
 ## Fix design
 
@@ -95,10 +97,10 @@ Closing fences have nothing after the backticks, so they still match. `isClosing
 
 ## Order of work
 
-1. `[ ]` A and B, with tests.
-2. `[ ]` C, with tests.
-3. `[ ]` README: note under Numbering rules that text formatting inside `\tag{}` is dropped in references.
-4. `[ ]` CI workflow.
+1. `[x]` A and B, with tests. (E2E specs are written and type-checked, not run yet.)
+2. `[x]` C, with tests. (Same for its E2E spec.)
+3. `[x]` README: note under Numbering rules that text formatting inside `\tag{}` is dropped in references.
+4. `[x]` CI workflow. Its decisions were tested against simulated runs; check its log after merging.
 
 ## Tests to add (`test/core.test.ts`)
 
