@@ -48,6 +48,21 @@ describe('scanMathBlocks', () => {
 		expect(scanMathBlocks(src).map((b) => b.id)).toEqual(['r']);
 	});
 
+	it('reads a line of inline code with three backticks as text', () => {
+		const src = linesOf(['```code```', '', '$$', 'x', '$$', '^x'].join('\n'));
+		expect(scanMathBlocks(src).map((b) => b.id)).toEqual(['x']);
+	});
+
+	it('keeps skipping real code fences', () => {
+		const block = ['$$', 'code', '$$', '^code'];
+		const real = ['$$', 'x', '$$', '^x'];
+		const ids = (...lines: string[]) => scanMathBlocks(linesOf([...lines, ...real].join('\n'))).map((b) => b.id);
+		expect(ids('```js', ...block, '```')).toEqual(['x']);
+		expect(ids('````md', '```', ...block, '```', ...block, '````')).toEqual(['x']);
+		expect(ids('```', '```code```', ...block, '```')).toEqual(['x']);
+		expect(ids('~~~ a`b', ...block, '~~~')).toEqual(['x']);
+	});
+
 	it('stops at an unclosed block', () => {
 		expect(scanMathBlocks(linesOf('$$\na\nb'))).toEqual([]);
 	});
@@ -80,6 +95,46 @@ describe('classifyEquation', () => {
 		expect(classifyEquation('a \\notagged')).toEqual({ kind: 'auto' });
 		expect(stripTexComments('50\\% % note')).toBe('50\\% ');
 	});
+
+	const tagOf = (tex: string) => {
+		const kind = classifyEquation(tex);
+		return kind.kind === 'tag' ? kind.tag : kind.kind;
+	};
+
+	it('keeps tags without nested braces as written', () => {
+		expect(tagOf('x \\tag{1.2}')).toBe('1.2');
+		expect(tagOf('x \\tag { a b }')).toBe('a b');
+		expect(tagOf('x \\tag{}')).toBe('');
+		expect(tagOf('x \\tag{$\\ast$}')).toBe('$\\ast$');
+		expect(tagOf('x \\\\tag{A}')).toBe('A');
+		expect(tagOf('x \\tag{A} \\tag{B}')).toBe('A');
+		expect(tagOf('x \\tagged{A}')).toBe('auto');
+	});
+
+	it('reads tags with nested braces and drops text formatting', () => {
+		expect(tagOf('x=1 \\tag{\\text{A}}')).toBe('A');
+		expect(tagOf('x \\tag*{\\textbf{A}.1}')).toBe('A.1');
+		expect(tagOf('x \\tag{{A}}')).toBe('A');
+		expect(tagOf('x \\tag{\\text{a \\textbf{b}}}')).toBe('a b');
+		expect(tagOf('x \\tag{\\text{{A}}}')).toBe('A');
+		expect(tagOf('x \\tag{\\mathrm{A}\\operatorname{b}}')).toBe('Ab');
+		expect(tagOf('\\frac{a}{b} \\tag{\\text{A}} \\frac{c}{d}')).toBe('A');
+	});
+
+	it('keeps other TeX in tags as written', () => {
+		expect(tagOf('x \\tag{$x_{12}$}')).toBe('$x_{12}$');
+		expect(tagOf('x \\tag{\\text{$x_{12}$}}')).toBe('$x_{12}$');
+		expect(tagOf('x \\tag{\\textcolor{red}{A}}')).toBe('\\textcolor{red}{A}');
+		expect(tagOf('x \\tag{a\\}b}')).toBe('a\\}b');
+		expect(tagOf('x \\tag{\\text{a\\{b}}')).toBe('a\\{b');
+		expect(tagOf('x \\tag{\\text{}}')).toBe('\\text{}');
+	});
+
+	it('ignores unclosed and commented tags', () => {
+		expect(tagOf('x \\tag{\\text{A}')).toBe('auto');
+		expect(tagOf('x \\notag \\tag{\\text{A}')).toBe('none');
+		expect(tagOf('x % \\tag{\\text{A}}')).toBe('auto');
+	});
 });
 
 describe('numberEquations', () => {
@@ -98,6 +153,14 @@ describe('numberEquations', () => {
 			a: { text: '1', tagged: false },
 			t: { text: '*', tagged: true },
 			d: { text: '2', tagged: false },
+		});
+	});
+
+	it('does not advance the counter for a tag with nested braces', () => {
+		const labels = numberEquations([{ id: 't', tex: 't \\tag{\\text{A}}' }, { id: 'a', tex: 'a' }], () => true);
+		expect(Object.fromEntries(labels)).toEqual({
+			t: { text: 'A', tagged: true },
+			a: { text: '1', tagged: false },
 		});
 	});
 

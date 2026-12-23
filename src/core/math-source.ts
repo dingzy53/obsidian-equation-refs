@@ -26,7 +26,8 @@ export interface MathBlockInfo {
 	tex: string;
 }
 
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+/** The info string of a backtick fence cannot contain a backtick: "```code```" is inline code. */
+const FENCE_RE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
 const MATH_OPEN_RE = /^ {0,3}\$\$/;
 const BLOCK_ID_LINE_RE = /^\s*\^([A-Za-z0-9-]+)\s*$/;
 
@@ -122,16 +123,50 @@ export type EquationKind =
 	| { kind: 'tag'; tag: string }
 	| { kind: 'none' };
 
-const TAG_RE = /\\tag\*?\s*\{([^{}]*)\}/;
+const TAG_OPEN_RE = /\\tag\*?\s*\{/;
+const TEXT_FORMAT_OPEN_RE = /\\(?:text(?:rm|bf|it|sf|tt)?|math(?:rm|bf|it|sf|tt)|operatorname)\s*\{/;
 const NOTAG_RE = /\\(?:notag|nonumber)(?![A-Za-z])/;
 
 /** How an equation wants to be numbered, judged from its TeX source (comments ignored). */
 export function classifyEquation(tex: string): EquationKind {
 	const code = stripTexComments(tex);
-	const tag = TAG_RE.exec(code);
-	if (tag) return { kind: 'tag', tag: (tag[1] ?? '').trim() };
+	const tag = findGroup(code, TAG_OPEN_RE);
+	if (tag) return { kind: 'tag', tag: tagLabel(tag.content) };
 	if (NOTAG_RE.test(code)) return { kind: 'none' };
 	return { kind: 'auto' };
+}
+
+interface TexGroup {
+	/** Offset of the command that opens the group. */
+	from: number;
+	/** Offset just past the closing brace. */
+	to: number;
+	content: string;
+}
+
+/** The first `{…}` group opened by `openRe` (which ends at the `{`), or null if there is none or it never closes. */
+function findGroup(tex: string, openRe: RegExp): TexGroup | null {
+	const open = openRe.exec(tex);
+	if (!open) return null;
+	const start = open.index + open[0].length;
+	let depth = 1;
+	for (let i = start; i < tex.length; i++) {
+		const char = tex[i];
+		if (char === '\\') i++;
+		else if (char === '{') depth++;
+		else if (char === '}' && --depth === 0) return { from: open.index, to: i + 1, content: tex.slice(start, i) };
+	}
+	return null;
+}
+
+/** Plain text for a tag: drop text formatting such as `\text{…}`, and keep any other TeX as written. */
+function tagLabel(raw: string): string {
+	let label = raw;
+	for (let group = findGroup(label, TEXT_FORMAT_OPEN_RE); group; group = findGroup(label, TEXT_FORMAT_OPEN_RE)) {
+		label = label.slice(0, group.from) + group.content + label.slice(group.to);
+	}
+	if (!/[$\\]/.test(label)) label = label.replace(/[{}]/g, '');
+	return label.trim() || raw.trim();
 }
 
 /** Remove `% …` comments, keeping escaped `\%`. */

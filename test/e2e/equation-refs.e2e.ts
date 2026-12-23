@@ -32,6 +32,37 @@ async function openNote(notePath: string, mode: 'preview' | 'live-preview'): Pro
 	);
 }
 
+/** Wait until the active note shows exactly these display equations (their numbers, or null) and reference links. */
+async function expectEquationsAndLinks(numbers: (string | null)[], links: string[]): Promise<void> {
+	const read = () =>
+		browser.executeObsidian(({ app, obsidian }) => {
+			const view = app.workspace.getActiveViewOfType(obsidian.MarkdownView);
+			const root =
+				view?.getMode() === 'preview'
+					? view.previewMode.containerEl
+					: view?.contentEl.querySelector('.markdown-source-view.is-live-preview');
+			if (!root) return null;
+			return {
+				numbers: Array.from(root.querySelectorAll('mjx-container.MathJax[display="true"]')).map((el) =>
+					el.getAttribute('data-eq-number'),
+				),
+				links: Array.from(root.querySelectorAll('.eqref-link')).map((el) => el.textContent?.trim()),
+			};
+		});
+	const expected = { numbers, links };
+	let last: Awaited<ReturnType<typeof read>> = null;
+	await browser
+		.waitUntil(
+			async () => {
+				last = await read();
+				return JSON.stringify(last) === JSON.stringify(expected);
+			},
+			{ timeout: 10000 },
+		)
+		.catch(() => undefined); // the assertion below reports the difference
+	expect(last).toEqual(expected);
+}
+
 describe('Equation Refs E2E', function () {
 	before(async function () {
 		await browser.executeObsidian(async ({ obsidian }) => {
@@ -265,5 +296,32 @@ describe('Equation Refs E2E', function () {
 			);
 		});
 		expect(updatedNumbers).toEqual(['(1)', '(2)', '(3)', '(4)']);
+	});
+
+	for (const mode of ['preview', 'live-preview'] as const) {
+		it(`keeps a tag with nested braces and does not count it (${mode})`, async function () {
+			await obsidianPage.resetVault('test-vault', {
+				'Tags.md': [
+					'Intro', '',
+					'$$', 'x = 1 \\tag{\\text{A}}', '$$', '^tagged', '',
+					'$$', 'y = 2', '$$', '^plain', '',
+					'See [[#^tagged]] and [[#^plain]].', '',
+				].join('\n'),
+			});
+			await openNote('Tags.md', mode);
+			await expectEquationsAndLinks([null, '(1)'], ['(A)', '(1)']);
+		});
+	}
+
+	it('numbers an equation after a line of inline code with three backticks in Live Preview', async function () {
+		await obsidianPage.resetVault('test-vault', {
+			'Inline code.md': [
+				'Intro', '', '```code```', '',
+				'$$', 'x = 1', '$$', '^after', '',
+				'See [[#^after]].', '',
+			].join('\n'),
+		});
+		await openNote('Inline code.md', 'live-preview');
+		await expectEquationsAndLinks(['(1)'], ['(1)']);
 	});
 });
