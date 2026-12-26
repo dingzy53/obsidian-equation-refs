@@ -130,9 +130,9 @@ describe('classifyEquation', () => {
 	it('keeps tags without nested braces as written', () => {
 		expect(tagOf('x \\tag{1.2}')).toBe('1.2');
 		expect(tagOf('x \\tag { a b }')).toBe('a b');
-		expect(tagOf('x \\tag{}')).toBe('');
+		expect(tagOf('x \\tag{}')).toBe('none');
 		expect(tagOf('x \\tag{$\\ast$}')).toBe('$\\ast$');
-		expect(tagOf('x \\\\tag{A}')).toBe('A');
+		expect(tagOf('x \\\\tag{A}')).toBe('auto');
 		expect(tagOf('x \\tag{A} \\tag{B}')).toBe('A');
 		expect(tagOf('x \\tagged{A}')).toBe('auto');
 	});
@@ -151,9 +151,21 @@ describe('classifyEquation', () => {
 		expect(tagOf('x \\tag{$x_{12}$}')).toBe('$x_{12}$');
 		expect(tagOf('x \\tag{\\text{$x_{12}$}}')).toBe('$x_{12}$');
 		expect(tagOf('x \\tag{\\textcolor{red}{A}}')).toBe('\\textcolor{red}{A}');
-		expect(tagOf('x \\tag{a\\}b}')).toBe('a\\}b');
-		expect(tagOf('x \\tag{\\text{a\\{b}}')).toBe('a\\{b');
-		expect(tagOf('x \\tag{\\text{}}')).toBe('\\text{}');
+		expect(tagOf('x \\tag{a\\}b}')).toBe('a}b');
+		expect(tagOf('x \\tag{\\text{a\\{b}}')).toBe('a{b');
+		expect(tagOf('x \\tag{\\text{}}')).toBe('none');
+	});
+
+	it('handles escaped control words and literal text in tags', () => {
+		expect(tagOf(String.raw`x \\notag`)).toBe('auto');
+		expect(tagOf(String.raw`x \\\tag * {\mbox{A\_1 \& \{b\} \%}}`)).toBe('A_1 & {b} %');
+		expect(tagOf(String.raw`x \tag{\textnormal{\emph{test}}}`)).toBe('test');
+		expect(tagOf(String.raw`x \tag{\\text{A}}`)).toBe(String.raw`\\text{A}`);
+	});
+
+	it('only suppresses the whole alignment if every row opts out', () => {
+		expect(tagOf(String.raw`\begin{align}a &= b \notag \\ &= c\end{align}`)).toBe('auto');
+		expect(tagOf(String.raw`\begin{gather*}a \nonumber \\[4pt] b \notag \end{gather*}`)).toBe('none');
 	});
 
 	it('ignores unclosed and commented tags', () => {

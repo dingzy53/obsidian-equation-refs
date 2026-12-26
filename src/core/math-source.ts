@@ -193,17 +193,32 @@ export type EquationKind =
 	| { kind: 'tag'; tag: string }
 	| { kind: 'none' };
 
-const TAG_OPEN_RE = /\\tag\*?\s*\{/;
-const TEXT_FORMAT_OPEN_RE = /\\(?:text(?:rm|bf|it|sf|tt)?|math(?:rm|bf|it|sf|tt)|operatorname)\s*\{/;
-const NOTAG_RE = /\\(?:notag|nonumber)(?![A-Za-z])/;
+const TAG_OPEN_RE = /\\tag\s*\*?\s*\{/g;
+const TEXT_FORMAT_OPEN_RE = /\\(?:text(?:rm|bf|it|sf|tt|normal|sc|up)?|math(?:rm|bf|it|sf|tt)|operatorname|mbox|emph)\s*\{/g;
+const NOTAG_RE = /\\(?:notag|nonumber)(?![A-Za-z])/g;
+const ALIGNED = /\\begin\{((?:align|gather|eqnarray)\*?)\}([\s\S]*?)\\end\{\1\}/g;
 
-/** How an equation wants to be numbered, judged from its TeX source (comments ignored). */
+function command(tex: string, re: RegExp): RegExpExecArray | null {
+	re.lastIndex = 0;
+	for (let m = re.exec(tex); m; m = re.exec(tex)) {
+		if (!isEscaped(tex, m.index)) return m;
+	}
+	return null;
+}
+
+/** One block has one number. A partial suppression in an alignment leaves it numbered. */
 export function classifyEquation(tex: string): EquationKind {
 	const code = stripTexComments(tex);
 	const tag = findGroup(code, TAG_OPEN_RE);
-	if (tag) return { kind: 'tag', tag: tagLabel(tag.content) };
-	if (NOTAG_RE.test(code)) return { kind: 'none' };
-	return { kind: 'auto' };
+	if (tag) {
+		const text = tagLabel(tag.content);
+		return text ? { kind: 'tag', tag: text } : { kind: 'none' };
+	}
+	if (!command(code, NOTAG_RE)) return { kind: 'auto' };
+	const body = command(code, ALIGNED)?.[2];
+	const rows = body?.split(/\\\\(?:\s*\[[^\]]*\])?/);
+	if (rows?.some((row) => row.trim() && !command(row, NOTAG_RE))) return { kind: 'auto' };
+	return { kind: 'none' };
 }
 
 interface TexGroup {
@@ -216,7 +231,7 @@ interface TexGroup {
 
 /** The first `{…}` group opened by `openRe` (which ends at the `{`), or null if there is none or it never closes. */
 function findGroup(tex: string, openRe: RegExp): TexGroup | null {
-	const open = openRe.exec(tex);
+	const open = command(tex, openRe);
 	if (!open) return null;
 	const start = open.index + open[0].length;
 	let depth = 1;
@@ -235,8 +250,12 @@ function tagLabel(raw: string): string {
 	for (let group = findGroup(label, TEXT_FORMAT_OPEN_RE); group; group = findGroup(label, TEXT_FORMAT_OPEN_RE)) {
 		label = label.slice(0, group.from) + group.content + label.slice(group.to);
 	}
-	if (!/[$\\]/.test(label)) label = label.replace(/[{}]/g, '');
-	return label.trim() || raw.trim();
+	// Keep math and unknown commands intact. In plain text, escaped braces
+	// are literal and other braces only group the contents.
+	if (!/[$\\]/.test(label.replace(/\\[_&%#${}]/g, ''))) {
+		label = label.replace(/\\([_&%#${}])|[{}]/g, (_, literal?: string) => literal ?? '');
+	}
+	return label.trim();
 }
 
 /** Remove `% …` comments, keeping escaped `\%`. */
