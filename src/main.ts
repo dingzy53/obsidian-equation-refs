@@ -7,13 +7,15 @@ import { EquationNumbers } from './index/equation-numbers';
 import { equationNumbersInEditor } from './render/live-preview/equation-numbers';
 import { referenceLinksInEditor } from './render/live-preview/reference-links';
 import { createReadingViewProcessor } from './render/reading-view';
-import { DEFAULT_SETTINGS, EquationRefsSettings, EquationRefsSettingTab, readSettings } from './settings';
+import { DEFAULT_SETTINGS, EquationRefsSettings, readSettings } from './core/settings-model';
+import { EquationRefsSettingTab } from './settings';
 
 export default class EquationRefsPlugin extends Plugin {
 	settings: EquationRefsSettings = { ...DEFAULT_SETTINGS };
 	numbers!: EquationNumbers;
 	readonly rendered = new Set<MarkdownRenderChild>();
 	stopped = false;
+	private saveQueue = Promise.resolve();
 	private readonly hoveredBlocks = new Map<string, string>();
 
 	async onload(): Promise<void> {
@@ -37,7 +39,12 @@ export default class EquationRefsPlugin extends Plugin {
 	}
 
 	async saveSettings(): Promise<void> {
-		await this.saveData(this.settings);
+		const snapshot = { ...this.settings };
+		const saved = this.saveQueue.then(() => this.saveData(snapshot));
+		this.saveQueue = saved.catch((error: unknown) => {
+			console.error('Equation Refs: could not save preferences', error);
+		});
+		await saved;
 		if (!this.stopped) this.numbers.refreshAll();
 	}
 
