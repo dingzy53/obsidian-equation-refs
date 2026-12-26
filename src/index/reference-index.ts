@@ -56,12 +56,15 @@ export class ReferenceIndex {
 		const keys = new Set<string>();
 		const cache = this.app.metadataCache.getFileCache(file);
 		if (!cache) return keys;
-		for (const ref of [...(cache.links ?? []), ...(cache.frontmatterLinks ?? [])]) {
-			const { path, subpath } = parseLinktext(ref.link);
-			const id = blockIdFromSubpath(subpath);
-			if (!id) continue;
-			const target = path ? this.app.metadataCache.getFirstLinkpathDest(path, file.path) : file;
-			if (target) keys.add(target.path + SEP + id);
+		for (const links of [cache.links, cache.frontmatterLinks]) {
+			if (!links) continue;
+			for (const ref of links) {
+				const { path, subpath } = parseLinktext(ref.link);
+				const id = blockIdFromSubpath(subpath);
+				if (!id) continue;
+				const target = path ? this.app.metadataCache.getFirstLinkpathDest(path, file.path) : file;
+				if (target) keys.add(target.path + SEP + id);
+			}
 		}
 		return keys;
 	}
