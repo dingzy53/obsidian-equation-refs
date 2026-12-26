@@ -1,3 +1,5 @@
+import { isEscaped, normalizeBlockId } from './links';
+
 /**
  * Pure helpers for reading display math (`$$ … $$`) out of Markdown source.
  * No Obsidian imports, so everything here is unit-testable.
@@ -11,7 +13,7 @@ export interface LineSource {
 }
 
 export function linesOf(text: string): LineSource {
-	const lines = text.split('\n');
+	const lines = text.split(/\r?\n/);
 	return { lineCount: lines.length, line: (i) => lines[i] ?? '' };
 }
 
@@ -26,72 +28,133 @@ export interface MathBlockInfo {
 	tex: string;
 }
 
-/** The info string of a backtick fence cannot contain a backtick: "```code```" is inline code. */
 const FENCE_RE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
-const MATH_OPEN_RE = /^ {0,3}\$\$/;
+const LIST_RE = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/;
 const BLOCK_ID_LINE_RE = /^\s*\^([A-Za-z0-9-]+)\s*$/;
 
+function mathEnd(line: string, start: number): number {
+	for (let i = start; i < line.length; i++) {
+		if (line[i] === '\\') i++;
+		else if (line[i] === '%') return -1;
+		else if (line.startsWith('$$', i)) return i;
+	}
+	return -1;
+}
+
+interface OpenMath {
+	startLine: number;
+	lines: string[];
+}
+
 /**
- * Find top-level display math blocks whose opening line is in `[from, to]`.
- * Blocks inside code fences, block quotes, callouts and lists are not top-level and are skipped.
- * A trailing block ID is looked up even if it lies past `to`.
+ * Read top-level displays in source order. Displays embedded in prose take
+ * a slot in the rendered output but cannot claim a paragraph's block ID.
+ * The optional callback sees only prose outside code, comments and math.
  */
-export function scanMathBlocks(src: LineSource, from = 0, to = src.lineCount - 1): MathBlockInfo[] {
+export function scanMathBlocks(
+	src: LineSource,
+	from = 0,
+	to = src.lineCount - 1,
+	onProse?: (text: string) => void,
+): MathBlockInfo[] {
 	const blocks: MathBlockInfo[] = [];
-	const n = src.lineCount;
-	let i = Math.max(0, from === 0 ? frontmatterEnd(src) : from);
-	let fence: string | null = null;
+	let fence: { marker: string; indent: number; quoteDepth: number } | null = null;
+	let listIndent = 0;
+	let comment = '';
+	let open: OpenMath | null = null;
+	const tokens = /`+|%%|<!--|\$\$?/g;
 
-	for (; i <= to && i < n; i++) {
+	for (let i = frontmatterEnd(src); i < src.lineCount && (i <= to || open); i++) {
 		const line = src.line(i);
-
-		const fenceMatch = FENCE_RE.exec(line);
-		if (fence !== null) {
-			if (fenceMatch?.[1] && isClosingFence(line, fence)) fence = null;
-			continue;
-		}
-		if (fenceMatch?.[1]) {
-			fence = fenceMatch[1];
-			continue;
-		}
-
-		const open = MATH_OPEN_RE.exec(line);
-		if (!open) continue;
-
-		const rest = line.slice(open[0].length);
-		let endLine: number;
-		let tex: string;
-		let afterClose: string;
-
-		const sameLineClose = rest.indexOf('$$');
-		if (sameLineClose >= 0) {
-			endLine = i;
-			tex = rest.slice(0, sameLineClose);
-			afterClose = rest.slice(sameLineClose + 2);
-		} else {
-			const texLines = [rest];
-			let j = i + 1;
-			while (j < n && !src.line(j).includes('$$')) texLines.push(src.line(j++));
-			if (j >= n) break; // unclosed block: nothing after it can be math either
-			const closing = src.line(j);
-			const k = closing.indexOf('$$');
-			texLines.push(closing.slice(0, k));
-			tex = texLines.join('\n');
-			afterClose = closing.slice(k + 2);
-			endLine = j;
+		let pos = 0;
+		let nested = false;
+		if (!open) {
+			const prefix = /^(?: {0,3}>[ \t]?)+/.exec(line)?.[0] ?? '';
+			const depth = prefix.split('>').length - 1;
+			const body = line.slice(prefix.length);
+			if (fence && (depth < fence.quoteDepth || (body.trim() && !body.startsWith(' '.repeat(fence.indent))))) {
+				fence = null;
+			}
+			if (fence) {
+				if (depth === fence.quoteDepth && isClosingFence(body.slice(fence.indent), fence.marker)) fence = null;
+				continue;
+			}
+			const marker = LIST_RE.exec(body);
+			if (marker) listIndent = marker[0].length;
+			else if (body.trim() && !body.startsWith(' '.repeat(listIndent))) listIndent = 0;
+			const content = body.slice(listIndent);
+			if (!comment) {
+				const opening = FENCE_RE.exec(content)?.[1];
+				if (opening) {
+					fence = { marker: opening, indent: listIndent, quoteDepth: depth };
+					continue;
+				}
+				if (/^(?: {4}|\t)/.test(content)) continue;
+			}
+			nested = depth > 0 || listIndent > 0;
 		}
 
-		let id = BLOCK_ID_LINE_RE.exec(afterClose)?.[1] ?? null;
-		if (id === null && endLine + 1 < n) {
-			const next = BLOCK_ID_LINE_RE.exec(src.line(endLine + 1));
-			if (next?.[1]) {
-				id = next[1];
-				endLine++;
+		while (pos < line.length || open) {
+			if (comment) {
+				const end = line.indexOf(comment, pos);
+				if (end < 0) break;
+				pos = end + comment.length;
+				comment = '';
+				continue;
+			}
+			if (open) {
+				const end = mathEnd(line, pos);
+				if (end < 0) {
+					open.lines.push(line.slice(pos));
+					break;
+				}
+				open.lines.push(line.slice(pos, end));
+				pos = end + 2;
+				const after = line.slice(pos);
+				let id = BLOCK_ID_LINE_RE.exec(after)?.[1];
+				if (!after.trim() && i + 1 < src.lineCount) {
+					id = BLOCK_ID_LINE_RE.exec(src.line(i + 1))?.[1];
+					if (id) i++;
+				}
+				if (open.startLine >= from) blocks.push({
+					startLine: open.startLine, endLine: i, id: id ? normalizeBlockId(id) : null,
+					tex: open.lines.join('\n').trim(),
+				});
+				open = null;
+				continue;
+			}
+			tokens.lastIndex = pos;
+			const token = tokens.exec(line);
+			if (!token) {
+				onProse?.(line.slice(pos));
+				break;
+			}
+			onProse?.(line.slice(pos, token.index));
+			pos = tokens.lastIndex;
+			if (isEscaped(line, token.index)) continue;
+			const mark = token[0];
+			if (mark === '%%' || mark === '<!--') {
+				comment = mark === '%%' ? '%%' : '-->';
+			} else if (mark[0] === '`') {
+				const runs = /`+/g;
+				runs.lastIndex = pos;
+				for (let match = runs.exec(line); match; match = runs.exec(line)) {
+					if (match[0] === mark) { pos = runs.lastIndex; break; }
+				}
+			} else if (mark === '$$' && !nested && token.index < 4 && !line.slice(0, token.index).trim()) {
+				open = { startLine: i, lines: [] };
+			} else if (mark === '$$') {
+				const end = mathEnd(line, pos);
+				if (end < 0) continue;
+				if (!nested && i >= from) blocks.push({
+					startLine: i, endLine: i, id: null, tex: line.slice(pos, end).trim(),
+				});
+				pos = end + 2;
+			} else {
+				const end = line.indexOf('$', pos);
+				if (end >= 0 && line[end + 1] !== '$') pos = end + 1;
 			}
 		}
-
-		blocks.push({ startLine: i, endLine, id, tex: tex.trim() });
-		i = endLine;
 	}
 	return blocks;
 }

@@ -1,10 +1,8 @@
-import { App, CachedMetadata, Component, EventRef, Events, TFile, debounce } from 'obsidian';
+import { App, Component, EventRef, Events, TFile, debounce } from 'obsidian';
 import { normalizeBlockId } from '../core/links';
-import { normalizeEquationTex } from '../core/math-source';
+import { linesOf, normalizeEquationTex, scanMathBlocks } from '../core/math-source';
 import { EquationLabel, numberEquations, sameLabels } from '../core/numbering';
 import { ReferenceIndex } from './reference-index';
-
-const ONE_LINE_MATH_RE = /^ {0,3}\$\$[^\n]*\$\$\s*(\^[A-Za-z0-9-]+\s*)?$/;
 
 /**
  * Keeps the equation numbers of every note that has linked equations, and
@@ -40,7 +38,7 @@ export class EquationNumbers extends Component {
 				this.scheduleRebuild();
 			});
 			this.registerEvent(firstResolve);
-			this.registerEvent(metadataCache.on('changed', (file, data, cache) => this.onChanged(file, data, cache)));
+			this.registerEvent(metadataCache.on('changed', (file, data) => this.onChanged(file, data)));
 			this.registerEvent(metadataCache.on('deleted', (file) => this.onDeleted(file.path)));
 			// Renames and new notes can change how links resolve; these are rare, so rebuild.
 			this.registerEvent(vault.on('rename', (_file, oldPath) => {
@@ -113,10 +111,10 @@ export class EquationNumbers extends Component {
 		await Promise.all([...paths].map((path) => this.recompute(path)));
 	}
 
-	private onChanged(file: TFile, data: string, cache: CachedMetadata): void {
+	private onChanged(file: TFile, data: string): void {
 		const affected = this.refs.updateSource(file);
 		affected.add(file.path);
-		for (const path of affected) void this.recompute(path, path === file.path ? { data, cache } : undefined);
+		for (const path of affected) void this.recompute(path, path === file.path ? data : undefined);
 	}
 
 	private onDeleted(path: string): void {
@@ -127,7 +125,7 @@ export class EquationNumbers extends Component {
 		for (const target of this.refs.removeSource(path)) void this.recompute(target);
 	}
 
-	private async recompute(path: string, known?: { data: string; cache: CachedMetadata }): Promise<void> {
+	private async recompute(path: string, known?: string): Promise<void> {
 		const gen = (this.generation.get(path) ?? 0) + 1;
 		this.generation.set(path, gen);
 
@@ -137,20 +135,12 @@ export class EquationNumbers extends Component {
 		const file = this.app.vault.getFileByPath(path);
 		if (file && this.refs.hasReferences(path)) {
 			try {
-				const cache = known?.cache ?? this.app.metadataCache.getFileCache(file);
-				const sections = cache?.sections?.filter((s) => s.type === 'math' || s.type === 'paragraph') ?? [];
-				if (sections.some((s) => s.type === 'math' || s.id)) {
-					const data = known?.data ?? (await this.app.vault.cachedRead(file));
-					const equations = sections
-						.map((s) => ({ ...s, text: data.slice(s.position.start.offset, s.position.end.offset) }))
-						// A one-line `$$ … $$ ^id` is parsed as a paragraph, but it renders as display math.
-						.filter((s) => s.type === 'math' || ONE_LINE_MATH_RE.test(s.text))
-						.map((s) => ({ id: s.id ? normalizeBlockId(s.id) : null, tex: s.text }));
-					next = numberEquations(equations, (id) => this.refs.isReferenced(path, id));
-					ids = equations.map((e) => e.id ?? null);
-					for (const eq of equations) {
-						if (eq.id && next.has(eq.id)) texMap.set(eq.id, normalizeEquationTex(eq.tex));
-					}
+				const data = known ?? (await this.app.vault.cachedRead(file));
+				const equations = scanMathBlocks(linesOf(data));
+				next = numberEquations(equations, (id) => this.refs.isReferenced(path, id));
+				ids = equations.map((e) => e.id);
+				for (const eq of equations) {
+					if (eq.id && next.has(eq.id)) texMap.set(eq.id, normalizeEquationTex(eq.tex));
 				}
 			} catch (err) {
 				console.error(`Equation Refs: failed to number equations in ${path}`, err);

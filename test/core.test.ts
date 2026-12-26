@@ -63,6 +63,22 @@ describe('scanMathBlocks', () => {
 		expect(ids('~~~ a`b', ...block, '~~~')).toEqual(['x']);
 	});
 
+	it('counts displays in prose for print alignment but numbers only standalone equations', () => {
+		const note = 'Recall $$a$$ and $$b$$ here.\nHere is:\n$$ x $$ ^X\n$$ y $$ ^Y';
+		expect(scanMathBlocks(linesOf(note)).map((b) => b.id)).toEqual([null, null, 'x', 'y']);
+	});
+
+	it('recognizes list continuations and ignores quoted and list code samples', () => {
+		const src = linesOf('- item\n  $$\n  a\n  $$\n  ^a\n1. next\n   $$ b $$ ^b\n> $$ c $$ ^c\n$$ d $$ ^d');
+		expect(scanMathBlocks(src).map((b) => b.id)).toEqual(['d']);
+		expect(scanMathBlocks(src, 1, 6)).toEqual([]);
+	});
+
+	it('keeps escaped dollars and comments inside a multiline display', () => {
+		const src = linesOf('$$\na % $$ comment\nb \\$$\n$$\n^Eq\n$$ x $$ ^Next');
+		expect(scanMathBlocks(src).map((b) => b.id)).toEqual(['eq', 'next']);
+	});
+
 	it('stops at an unclosed block', () => {
 		expect(scanMathBlocks(linesOf('$$\na\nb'))).toEqual([]);
 	});
@@ -235,6 +251,17 @@ describe('format', () => {
 describe('live note numbering', () => {
 	const labels = (text: string, elsewhere?: (id: string) => boolean) =>
 		Object.fromEntries([...numberNoteEquations(readNoteEquations(text), elsewhere)].map(([id, l]) => [id, l.text]));
+
+	it('excludes inline code, comments, frontmatter, math and code fences from live numbers', () => {
+		const text = [
+			'---', 'value: "[[#^yaml]]"', '---', '$$ x $$ ^x', '$$ y $$ ^y',
+			'`[[#^x]]` `` [[#^x]] ``', '%% [[#^x]]', '[[#^x]] %% <!-- [[#^x]] -->',
+			'```md', '[[#^x]]', '```', '- ~~~', '  [[#^x]]', '  ~~~',
+			'    [[#^list]]', 'end of list', '', '    [[#^x]]', '$[[#^x]]$', '$$ [[#^x]] $$', 'see [[#^Y|alias]]',
+		].join('\n');
+		expect([...readNoteEquations(text).linked]).toEqual(['list', 'y']);
+		expect(numberNoteEquations(readNoteEquations(text)).get('y')?.text).toBe('1');
+	});
 
 	it('numbers an equation linked from the same note', () => {
 		const text = ['$$', 'a^2 + b^2 = c^2', '$$', '^pyth', '', 'Pythagoras: [[#^pyth]].'].join('\n');
