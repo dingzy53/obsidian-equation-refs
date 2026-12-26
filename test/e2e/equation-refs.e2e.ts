@@ -293,6 +293,17 @@ describe('Equation Refs E2E', function () {
 	});
 
 	for (const mode of ['preview', 'live-preview'] as const) {
+		it(`numbers adjacent displays and preserves aliases containing IDs (${mode})`, async function () {
+			await obsidianPage.resetVault('test-vault', {
+				'Adjacent.md': [
+					'Intro', '', '$$ x = 1 $$ ^One', '$$ y = 2 $$ ^Two', '',
+					'See [[#^one]] and [[#^two]]. Also [[#^One|See ^One above]].', '',
+				].join('\n'),
+			});
+			await openNote('Adjacent.md', mode);
+			await expectEquationsAndLinks(['(1)', '(2)'], ['(1)', '(2)']);
+		});
+
 		it(`keeps a tag with nested braces and does not count it (${mode})`, async function () {
 			await obsidianPage.resetVault('test-vault', {
 				'Tags.md': [
