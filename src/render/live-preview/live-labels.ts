@@ -9,19 +9,31 @@ import { NoteEquations, numberNoteEquations, readNoteEquations } from '../../cor
 import { EquationLabel } from '../../core/numbering';
 import type EquationRefsPlugin from '../../main';
 
-const scans = new WeakMap<Text, NoteEquations>();
+interface Scan {
+	note: NoteEquations;
+	labels?: Map<string, EquationLabel>;
+	version?: number;
+	path?: string;
+}
 
-/** The label of equation `id` in the note at `path`, whose current text is `doc`. */
-export function labelInDoc(plugin: EquationRefsPlugin, path: string, doc: Text, id: string): EquationLabel | undefined {
-	id = normalizeBlockId(id);
-	const cached = plugin.numbers.get(path, id);
-	if (cached) return cached;
+const scans = new WeakMap<Text, Scan>();
 
-	let note = scans.get(doc);
-	if (!note) {
-		note = readNoteEquations(doc.toString());
-		scans.set(doc, note);
+/** CodeMirror replaces the immutable Text on edit. Widgets and links share this scan. */
+export function scanDoc(doc: Text): Scan {
+	let scan = scans.get(doc);
+	if (!scan) {
+		scan = { note: readNoteEquations({ lineCount: doc.lines, line: (i) => doc.line(i + 1).text }) };
+		scans.set(doc, scan);
 	}
-	if (!note.linked.has(id) && !plugin.numbers.isReferenced(path, id)) return undefined;
-	return numberNoteEquations(note, (other) => plugin.numbers.isReferenced(path, other)).get(id);
+	return scan;
+}
+
+export function labelInDoc(plugin: EquationRefsPlugin, path: string, doc: Text, id: string): EquationLabel | undefined {
+	const scan = scanDoc(doc);
+	if (!scan.labels || scan.version !== plugin.numbers.version || scan.path !== path) {
+		scan.labels = numberNoteEquations(scan.note, (other) => plugin.numbers.isReferenced(path, other));
+		scan.version = plugin.numbers.version;
+		scan.path = path;
+	}
+	return scan.labels.get(normalizeBlockId(id));
 }

@@ -3,7 +3,7 @@
  */
 
 import { findBlockLinks } from './links';
-import { MathBlockInfo, linesOf, scanMathBlocks } from './math-source';
+import { LineSource, MathBlockInfo, linesOf, scanMathBlocks } from './math-source';
 import { EquationLabel, numberEquations } from './numbering';
 
 export interface NoteEquations {
@@ -14,9 +14,9 @@ export interface NoteEquations {
 }
 
 /** Read the equations and same-note block links out of a note's text. */
-export function readNoteEquations(text: string): NoteEquations {
+export function readNoteEquations(text: string | LineSource): NoteEquations {
 	const linked = new Set<string>();
-	const src = linesOf(text);
+	const src = typeof text === 'string' ? linesOf(text) : text;
 	const equations = scanMathBlocks(src, 0, src.lineCount - 1, (prose) => {
 		if (!prose.includes('#^')) return;
 		for (const link of findBlockLinks(prose, true)) if (!link.path) linked.add(link.id);

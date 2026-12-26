@@ -2,14 +2,13 @@
  * Live Preview: number linked equations by setting an attribute on the math widgets Obsidian renders.
  */
 
-import { Text } from '@codemirror/state';
 import { EditorView, PluginValue, ViewPlugin, ViewUpdate } from '@codemirror/view';
 import { EventRef, editorInfoField } from 'obsidian';
-import { MathBlockInfo, blockAtLine, scanMathBlocks } from '../../core/math-source';
+import { blockAtLine } from '../../core/math-source';
 import { EquationLabel } from '../../core/numbering';
 import type EquationRefsPlugin from '../../main';
 import { DISPLAY_MATH, setEquationNumber } from '../dom';
-import { labelInDoc } from './live-labels';
+import { labelInDoc, scanDoc } from './live-labels';
 
 /** Block widgets for `$$` blocks, plus one-line `$$ … $$` rendered inside a line. */
 const BLOCK_MATH = `:scope > .cm-embed-block.math ${DISPLAY_MATH}`;
@@ -22,14 +21,15 @@ export function equationNumbersInEditor(plugin: EquationRefsPlugin): ViewPlugin<
 
 class EquationNumbersView implements PluginValue {
 	private readonly ref: EventRef;
-	private blocks: MathBlockInfo[] = [];
-	private blocksDoc: Text | null = null;
+	private destroyed = false;
 
 	constructor(
 		private readonly view: EditorView,
 		private readonly plugin: EquationRefsPlugin,
 	) {
-		this.ref = plugin.numbers.onChange(() => this.schedule());
+		this.ref = plugin.numbers.onChange((path) => {
+			if (path === null || path === this.view.state.field(editorInfoField, false)?.file?.path) this.schedule();
+		});
 		this.schedule();
 	}
 
@@ -38,6 +38,7 @@ class EquationNumbersView implements PluginValue {
 	}
 
 	destroy(): void {
+		this.destroyed = true;
 		this.plugin.numbers.offref(this.ref);
 		for (const mathEl of this.mathEls()) setEquationNumber(mathEl, undefined);
 	}
@@ -49,8 +50,9 @@ class EquationNumbersView implements PluginValue {
 	private schedule(): void {
 		this.view.requestMeasure({
 			key: this,
-			read: () => this.read(),
+			read: () => this.destroyed ? [] : this.read(),
 			write: (items) => {
+				if (this.destroyed) return;
 				for (const [mathEl, label] of items) setEquationNumber(mathEl, label);
 			},
 		});
@@ -60,16 +62,14 @@ class EquationNumbersView implements PluginValue {
 		const { state } = this.view;
 		const path = state.field(editorInfoField, false)?.file?.path;
 		const doc = state.doc;
-		if (this.blocksDoc !== doc) {
-			this.blocks = scanMathBlocks({ lineCount: doc.lines, line: (i) => doc.line(i + 1).text });
-			this.blocksDoc = doc;
-		}
-
-		return this.mathEls().map((mathEl) => {
+		const elements = this.mathEls();
+		if (!elements.length) return [];
+		const blocks = scanDoc(doc).note.equations;
+		return elements.map((mathEl) => {
 			if (!path) return [mathEl, undefined];
 			try {
 				const line = doc.lineAt(this.view.posAtDOM(mathEl)).number - 1;
-				const block = blockAtLine(this.blocks, line, !mathEl.closest('.cm-line'));
+				const block = blockAtLine(blocks, line, !mathEl.closest('.cm-line'));
 				const id = block?.id;
 				return [mathEl, id ? labelInDoc(this.plugin, path, doc, id) : undefined];
 			} catch {

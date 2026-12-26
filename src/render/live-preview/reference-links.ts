@@ -27,15 +27,20 @@ class ReferenceLinksView implements PluginValue {
 	decorations: DecorationSet;
 	private readonly ref: EventRef;
 	private destroyed = false;
+	private timer: number | null = null;
+	private readonly win: Window;
 
 	constructor(
 		view: EditorView,
 		private readonly plugin: EquationRefsPlugin,
 	) {
+		this.win = view.dom.win;
 		this.decorations = this.build(view);
 		this.ref = plugin.numbers.onChange(() => {
 			// Never dispatch from inside another editor update.
-			window.setTimeout(() => {
+			if (this.timer !== null) return;
+			this.timer = this.win.setTimeout(() => {
+				this.timer = null;
 				if (!this.destroyed) view.dispatch({ effects: refresh.of(null) });
 			});
 		});
@@ -56,6 +61,7 @@ class ReferenceLinksView implements PluginValue {
 
 	destroy(): void {
 		this.destroyed = true;
+		if (this.timer !== null) this.win.clearTimeout(this.timer);
 		this.plugin.numbers.offref(this.ref);
 	}
 
@@ -113,11 +119,21 @@ class ReferenceWidget extends WidgetType {
 		return other.text === this.text && other.linktext === this.linktext && other.sourcePath === this.sourcePath;
 	}
 
-	toDOM(): HTMLElement {
+	toDOM(view: EditorView): HTMLElement {
 		const { workspace } = this.plugin.app;
-		const hoverParent: HoverParent = { hoverPopover: null };
-		const el = createSpan({ cls: 'cm-hmd-internal-link eqref-link' });
+		const hoverParent: HoverParent = view.state.field(editorInfoField, false) ?? { hoverPopover: null };
+		const el = view.dom.doc.createElement('span');
+		el.addClasses(['cm-hmd-internal-link', 'eqref-link']);
+		el.setAttribute('role', 'link');
+		el.setAttribute('aria-label', `${this.text} — ${this.linktext}`);
+		el.tabIndex = 0;
 		el.createSpan({ cls: 'cm-underline', text: this.text });
+		el.addEventListener('keydown', (evt) => {
+			if (evt.key !== 'Enter') return;
+			evt.preventDefault();
+			evt.stopPropagation();
+			void workspace.openLinkText(this.linktext, this.sourcePath, Keymap.isModEvent(evt));
+		});
 		el.addEventListener('click', (evt) => {
 			evt.preventDefault();
 			void workspace.openLinkText(this.linktext, this.sourcePath, Keymap.isModEvent(evt));
