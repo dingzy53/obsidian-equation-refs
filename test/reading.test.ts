@@ -52,7 +52,7 @@ class Element {
 	setText(value: string) { this.textContent = value; }
 }
 
-function fixture(count: number) {
+function fixture(count: number, text = '$$ a $$ ^a\n$$ b $$ ^b') {
 	const disconnect = vi.fn();
 	let mutate = () => {};
 	class Observer {
@@ -64,7 +64,7 @@ function fixture(count: number) {
 	const links: Element[] = [];
 	const root = {
 		win, doc: { defaultView: { MutationObserver: Observer } },
-		closest: () => null,
+		closest: (selector: string) => selector === '.print' ? new Element() : null,
 		querySelectorAll: (query: string) => query === DISPLAY_MATH ? elements : query.startsWith('a.') ? links : [],
 	};
 	const listeners = new Set<(path: string | null) => void>();
@@ -76,14 +76,18 @@ function fixture(count: number) {
 		},
 		referenceText: () => '(1)',
 		rendered: new Set<Child>(),
+		hoveredBlockFor: () => 'a',
 		numbers: {
+			equationIds: () => [null, 'a', 'b'],
+			equationTex: () => 'x',
+			findUniqueIdByTex: () => null,
 			onChange: (fn: (path: string | null) => void) => { listeners.add(fn); return fn; },
 			offref: (fn: (path: string | null) => void) => listeners.delete(fn),
 			get: (_path: string, id: string) => ({ text: id === 'a' ? '1' : '2', tagged: false }),
 		},
 	};
 	const ctx = {
-		getSectionInfo: () => ({ text: '$$ a $$ ^a\n$$ b $$ ^b', lineStart: 0, lineEnd: 1 }),
+		getSectionInfo: () => ({ text, lineStart: 0, lineEnd: text.split('\n').length - 1 }),
 		sourcePath: 'Note.md',
 		addChild: (child: Child) => child.onload(),
 	};
@@ -152,4 +156,20 @@ it('uses the resolved embedded file if the host-relative link cannot be resolved
 	f.elements[0]!.closest = (selector) => selector === '.internal-embed[src]' ? embed : null;
 	await f.render();
 	expect(f.elements[0]!.getAttribute('data-eq-number')).toBe('(2)');
+});
+
+it('keeps the pinned hover target when a later hover references identical TeX', async () => {
+	const f = fixture(1, '$$ x $$');
+	const panel = new Element();
+	f.elements[0]!.closest = (selector) => selector.includes('hover-popover') || selector.includes('markdown-embed') ? panel : null;
+	await f.render();
+	f.plugin.hoveredBlockFor = () => 'b';
+	for (const fn of f.listeners) fn(null);
+	expect(f.elements[0]!.getAttribute('data-eq-number')).toBe('(1)');
+});
+
+it('matches a nested print container to the note order when the section covers only part of it', async () => {
+	const f = fixture(3);
+	await f.render();
+	expect(f.elements.map((el) => el.getAttribute('data-eq-number'))).toEqual([null, '(1)', '(2)']);
 });
