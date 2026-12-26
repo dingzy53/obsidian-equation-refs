@@ -40,7 +40,7 @@ export function isDefaultLinkText(original: string, path: string, id: string): b
 
 /** Both link styles count towards numbering. Only unaliased links become widgets. */
 export function findBlockLinks(text: string, includeAliases = false): BlockLinkMatch[] {
-	const re = /\[\[([^[\]|#^\r\n]*)#\^([A-Za-z0-9-]+)(\|[^\]\r\n]*)?\]\]|\[([^[\]\r\n]*)\]\((<?)([^#<>\r\n]*)#\^([A-Za-z0-9-]+)(>?)\)/g;
+	const re = /\[\[([^[\]|#^\r\n]*)#\^([A-Za-z0-9-]+)(\|[^\]\r\n]*)?\]\]|\[([^[\]\r\n]*)\]\((<?)((?:[^#<>()\r\n]|\([^()\r\n]*\))*)#\^([A-Za-z0-9-]+)(>?)\)/g;
 	const matches: BlockLinkMatch[] = [];
 	for (const m of text.matchAll(re)) {
 		const start = m.index;

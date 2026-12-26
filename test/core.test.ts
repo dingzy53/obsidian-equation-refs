@@ -226,7 +226,7 @@ describe('links', () => {
 	});
 
 	it('accepts generated Markdown labels and decodes vault paths only', () => {
-		const text = '[My Note > ^X](My%20Note.md#^X) [^a](#^a) [^b](bad%#^b) [^c](https://host/#^c)';
+		const text = '[prior](file.md) [My Note > ^X](My%20Note.md#^X) [^a](#^a) [^b](bad%#^b) [^c](https://host/#^c)';
 		expect(findBlockLinks(text).map((link) => [link.path, link.id])).toEqual([['My Note.md', 'x'], ['', 'a']]);
 		expect(blockIdFromSubpath('#^A-B')).toBe('a-b');
 	});
