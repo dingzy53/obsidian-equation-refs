@@ -10,7 +10,7 @@ body {
 }
 
 /* Set only on display math (mjx-container[display="true"]) by the plugin. */
-.MathJax.eqref-numbered {
+mjx-container.MathJax.eqref-numbered[display="true"] {
 	display: grid;
 	grid-template-columns: minmax(var(--eqref-number-gutter), 1fr) max-content minmax(var(--eqref-number-gutter), 1fr);
 	align-items: center;
@@ -52,8 +52,8 @@ body.is-mobile {
 }
 
 @media print {
-	.MathJax.eqref-numbered {
+	mjx-container.MathJax.eqref-numbered[display="true"] {
 		overflow: visible;
-		break-inside: avoid;
+		page-break-inside: avoid;
 	}
 }
