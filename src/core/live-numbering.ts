@@ -16,7 +16,7 @@ export interface NoteEquations {
 /** Read the equations and same-note block links out of a note's text. */
 export function readNoteEquations(text: string): NoteEquations {
 	const equations = scanMathBlocks(linesOf(text)).map(({ id, tex }) => ({ id, tex }));
-	const linked = new Set(findBlockLinks(text).filter((link) => !link.path).map((link) => link.id));
+	const linked = new Set(findBlockLinks(text, true).filter((link) => !link.path).map((link) => link.id));
 	return { equations, linked };
 }
 

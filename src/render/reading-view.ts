@@ -5,7 +5,7 @@
 
 import { MarkdownPostProcessor, MarkdownPostProcessorContext, MarkdownRenderChild, TFile, loadMathJax, parseLinktext } from 'obsidian';
 import type { Restorable } from '../constants';
-import { blockIdFromSubpath } from '../core/links';
+import { blockIdFromSubpath, isDefaultLinkText } from '../core/links';
 import { linesOf, normalizeEquationTex, resolveHoverEquationId, scanMathBlocks } from '../core/math-source';
 import { expectedDisplayMathCount, shouldAttachPendingMath } from '../core/pending-math';
 import type EquationRefsPlugin from '../main';
@@ -261,7 +261,7 @@ function formatReferenceLinks(plugin: EquationRefsPlugin, el: HTMLElement, ctx: 
 		if (!id) continue;
 		const original = link.textContent ?? '';
 		// Leave aliased links alone: Obsidian shows unaliased block links as "Note > ^id".
-		if (original !== href && !original.includes(`^${id}`)) continue;
+		if (!isDefaultLinkText(original, path, id)) continue;
 
 		const child = new ReferenceLinkChild(link, plugin, ctx.sourcePath, path, id, original);
 		child.apply();

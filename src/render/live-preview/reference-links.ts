@@ -73,7 +73,8 @@ class ReferenceLinksView implements PluginValue {
 				const start = from + link.from;
 				const end = from + link.to;
 				if (state.selection.ranges.some((r) => r.from <= end && r.to >= start)) continue;
-				if (/code|math|comment/.test(tree.resolveInner(start, 1).name)) continue;
+				if (/code|math|comment|frontmatter|yaml/i.test(tree.resolveInner(start, 1).name)) continue;
+				if (start === from && start > 0 && state.sliceDoc(start - 1, start) === '\\') continue;
 
 				const target = link.path ? metadataCache.getFirstLinkpathDest(link.path, source.path) : source;
 				const label = !target

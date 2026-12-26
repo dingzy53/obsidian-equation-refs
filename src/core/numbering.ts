@@ -1,3 +1,4 @@
+import { normalizeBlockId } from './links';
 import { classifyEquation } from './math-source';
 
 export interface EquationLabel {
@@ -23,8 +24,10 @@ export function numberEquations(
 ): Map<string, EquationLabel> {
 	const labels = new Map<string, EquationLabel>();
 	let counter = 0;
-	for (const { id, tex } of equations) {
-		if (!id || labels.has(id) || !isReferenced(id)) continue;
+	for (const { id: rawId, tex } of equations) {
+		if (!rawId) continue;
+		const id = normalizeBlockId(rawId);
+		if (labels.has(id) || !isReferenced(id)) continue;
 		const kind = classifyEquation(tex);
 		if (kind.kind === 'tag') labels.set(id, { text: kind.tag, tagged: true });
 		else if (kind.kind === 'auto') labels.set(id, { text: String(++counter), tagged: false });

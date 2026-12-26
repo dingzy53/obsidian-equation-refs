@@ -11,7 +11,7 @@ import {
 	stripTexComments,
 } from '../src/core/math-source';
 import { numberEquations, sameLabels } from '../src/core/numbering';
-import { blockIdFromSubpath, findBlockLinks, unnumberedLinkText } from '../src/core/links';
+import { blockIdFromSubpath, findBlockLinks, isDefaultLinkText, unnumberedLinkText } from '../src/core/links';
 import { formatReference, validateTemplate } from '../src/core/format';
 import { numberNoteEquations, readNoteEquations } from '../src/core/live-numbering';
 import { expectedDisplayMathCount, shouldAttachPendingMath } from '../src/core/pending-math';
@@ -187,6 +187,22 @@ describe('numberEquations', () => {
 });
 
 describe('links', () => {
+	it('counts aliases without replacing them or literal references', () => {
+		const text = String.raw`\[[#^skip]] [[#^Sq|See ^Sq above]] [custom](#^Sq) ![image](#^no) [[#^MiX]]`;
+		expect(findBlockLinks(text).map((l) => l.linktext)).toEqual(['#^MiX']);
+		expect(findBlockLinks(text, true).map((l) => l.id)).toEqual(['sq', 'sq', 'mix']);
+		expect(isDefaultLinkText('See ^Sq above', 'Note', 'sq')).toBe(false);
+		expect(isDefaultLinkText('Note > ^Sq', 'folder/Note.md', 'sq')).toBe(true);
+		const note = readNoteEquations('$$ x $$ ^sQ\n' + text);
+		expect(numberNoteEquations(note).get('sq')?.text).toBe('1');
+	});
+
+	it('accepts generated Markdown labels and decodes vault paths only', () => {
+		const text = '[My Note > ^X](My%20Note.md#^X) [^a](#^a) [^b](bad%#^b) [^c](https://host/#^c)';
+		expect(findBlockLinks(text).map((link) => [link.path, link.id])).toEqual([['My Note.md', 'x'], ['', 'a']]);
+		expect(blockIdFromSubpath('#^A-B')).toBe('a-b');
+	});
+
 	it('parses block subpaths', () => {
 		expect(blockIdFromSubpath('#^abc-1')).toBe('abc-1');
 		expect(blockIdFromSubpath('#heading')).toBeNull();

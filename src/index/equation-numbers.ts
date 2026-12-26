@@ -1,4 +1,5 @@
 import { App, CachedMetadata, Component, EventRef, Events, TFile, debounce } from 'obsidian';
+import { normalizeBlockId } from '../core/links';
 import { normalizeEquationTex } from '../core/math-source';
 import { EquationLabel, numberEquations, sameLabels } from '../core/numbering';
 import { ReferenceIndex } from './reference-index';
@@ -55,7 +56,7 @@ export class EquationNumbers extends Component {
 	}
 
 	get(path: string, id: string): EquationLabel | undefined {
-		return this.labels.get(path)?.get(id);
+		return this.labels.get(path)?.get(normalizeBlockId(id));
 	}
 
 	/** True if anything in the vault links to block `id` of the note at `path`. */
@@ -70,7 +71,7 @@ export class EquationNumbers extends Component {
 
 	/** Normalized TeX of a numbered equation, if known. */
 	equationTex(path: string, id: string): string | undefined {
-		return this.texById.get(path)?.get(id);
+		return this.texById.get(path)?.get(normalizeBlockId(id));
 	}
 
 	/** Block ID of the single numbered equation in `path` whose normalized TeX equals `tex`, or null. */
@@ -144,7 +145,7 @@ export class EquationNumbers extends Component {
 						.map((s) => ({ ...s, text: data.slice(s.position.start.offset, s.position.end.offset) }))
 						// A one-line `$$ … $$ ^id` is parsed as a paragraph, but it renders as display math.
 						.filter((s) => s.type === 'math' || ONE_LINE_MATH_RE.test(s.text))
-						.map((s) => ({ id: s.id, tex: s.text }));
+						.map((s) => ({ id: s.id ? normalizeBlockId(s.id) : null, tex: s.text }));
 					next = numberEquations(equations, (id) => this.refs.isReferenced(path, id));
 					ids = equations.map((e) => e.id ?? null);
 					for (const eq of equations) {

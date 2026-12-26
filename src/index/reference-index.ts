@@ -1,5 +1,5 @@
 import { App, TFile, parseLinktext } from 'obsidian';
-import { blockIdFromSubpath } from '../core/links';
+import { blockIdFromSubpath, normalizeBlockId } from '../core/links';
 
 const SEP = '\u0000';
 
@@ -16,7 +16,7 @@ export class ReferenceIndex {
 	constructor(private app: App) {}
 
 	isReferenced(targetPath: string, id: string): boolean {
-		return (this.counts.get(targetPath)?.get(id) ?? 0) > 0;
+		return (this.counts.get(targetPath)?.get(normalizeBlockId(id)) ?? 0) > 0;
 	}
 
 	hasReferences(targetPath: string): boolean {
