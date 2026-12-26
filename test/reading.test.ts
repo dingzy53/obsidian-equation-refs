@@ -26,11 +26,9 @@ vi.mock('obsidian', () => ({
 
 beforeEach(() => {
 	vi.useFakeTimers();
-	vi.stubGlobal('window', { requestAnimationFrame: (fn: () => void) => setTimeout(fn, 16) });
 });
 afterEach(() => {
 	vi.useRealTimers();
-	vi.unstubAllGlobals();
 });
 
 const win = {
@@ -70,7 +68,13 @@ function fixture(count: number) {
 		querySelectorAll: (query: string) => query === DISPLAY_MATH ? elements : query.startsWith('a.') ? links : [],
 	};
 	const listeners = new Set<(path: string | null) => void>();
+	let present = true;
 	const plugin = {
+		app: {
+			metadataCache: { getFirstLinkpathDest: (path: string) => present ? { path: path + '.md' } : null },
+			vault: { getFileByPath: (path: string) => ({ path }) },
+		},
+		referenceText: () => '(1)',
 		rendered: new Set<Child>(),
 		numbers: {
 			onChange: (fn: (path: string | null) => void) => { listeners.add(fn); return fn; },
@@ -85,7 +89,7 @@ function fixture(count: number) {
 	};
 	const process = createReadingViewProcessor(plugin as unknown as EquationRefsPlugin);
 	const render = () => process(root as unknown as HTMLElement, ctx as unknown as MarkdownPostProcessorContext);
-	return { render, disconnect, elements, links, mutate: () => mutate(), listeners, plugin };
+	return { removeTarget: () => { present = false; }, render, disconnect, elements, links, mutate: () => mutate(), listeners, plugin };
 }
 
 it('waits for all displays even when the first equation is already present', async () => {
@@ -120,4 +124,32 @@ it('stops immediately if MathJax fails to load', async () => {
 	expect(f.disconnect).toHaveBeenCalledOnce();
 	expect(f.plugin.rendered.size).toBe(0);
 	expect(vi.getTimerCount()).toBe(0);
+});
+
+it('restores links on target deletion and releases timers and listeners on unload', async () => {
+	const f = fixture(2);
+	const link = new Element();
+	link.textContent = 'Other > ^a';
+	link.setAttribute('data-href', 'Other#^a');
+	f.links.push(link);
+	await f.render();
+	expect(link.textContent).toBe('(1)');
+	f.removeTarget();
+	for (const fn of f.listeners) fn('Other.md');
+	expect(link.textContent).toBe('Other > ^a');
+	expect(link.classes.has('eqref-link')).toBe(false);
+	for (const child of f.plugin.rendered) child.unload();
+	expect(f.listeners.size).toBe(0);
+	expect(vi.getTimerCount()).toBe(0);
+	expect(f.elements.every((el) => !el.getAttribute('data-eq-number'))).toBe(true);
+});
+
+it('uses the resolved embedded file if the host-relative link cannot be resolved again', async () => {
+	const f = fixture(2);
+	f.removeTarget();
+	const embed = new Element();
+	embed.setAttribute('src', '../Note#^b');
+	f.elements[0]!.closest = (selector) => selector === '.internal-embed[src]' ? embed : null;
+	await f.render();
+	expect(f.elements[0]!.getAttribute('data-eq-number')).toBe('(2)');
 });

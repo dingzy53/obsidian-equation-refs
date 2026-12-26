@@ -4,7 +4,6 @@
  */
 
 import { MarkdownPostProcessor, MarkdownPostProcessorContext, MarkdownRenderChild, TFile, loadMathJax, parseLinktext } from 'obsidian';
-import type { Restorable } from '../constants';
 import { blockIdFromSubpath, isDefaultLinkText } from '../core/links';
 import { MathBlockInfo, linesOf, normalizeEquationTex, resolveHoverEquationId, scanMathBlocks } from '../core/math-source';
 import { expectedDisplayMathCount, shouldAttachPendingMath } from '../core/pending-math';
@@ -26,6 +25,7 @@ export function createReadingViewProcessor(plugin: EquationRefsPlugin): Markdown
 	let previous: string | null = null;
 	let all: MathBlockInfo[] = [];
 	return (el, ctx) => {
+		if (plugin.stopped) return;
 		const info = ctx.getSectionInfo(el);
 		let blocks: MathBlockInfo[] | null = null;
 		if (info) {
@@ -89,7 +89,7 @@ function isNested(node: HTMLElement, root: HTMLElement): boolean {
 	return false;
 }
 
-class PendingMathChild extends MarkdownRenderChild implements Restorable {
+class PendingMathChild extends MarkdownRenderChild {
 	private observer: MutationObserver | null = null;
 	private rafId: number | null = null;
 	private timer: number | null = null;
@@ -105,6 +105,7 @@ class PendingMathChild extends MarkdownRenderChild implements Restorable {
 	}
 
 	onload(): void {
+		if (this.plugin.stopped) return;
 		this.plugin.rendered.add(this);
 		this.tryAttach();
 		if (this.stopped) return;
@@ -128,10 +129,6 @@ class PendingMathChild extends MarkdownRenderChild implements Restorable {
 	}
 
 	onunload(): void {
-		this.stop();
-	}
-
-	restore(): void {
 		this.stop();
 	}
 
@@ -170,12 +167,17 @@ function embedTarget(plugin: EquationRefsPlugin, el: HTMLElement, sourcePath: st
 	const src = el.closest('.internal-embed[src]')?.getAttribute('src');
 	if (!src) return null;
 	const { path, subpath } = parseLinktext(src);
-	const file = path ? plugin.app.metadataCache.getFirstLinkpathDest(path, sourcePath) : plugin.app.vault.getFileByPath(sourcePath);
+	// Relative paths were written in the host note. During embed rendering
+	// sourcePath can already point at the resolved embedded file.
+	const file = (path ? plugin.app.metadataCache.getFirstLinkpathDest(path, sourcePath) : null)
+		?? ((!path || /^\.{1,2}\//.test(path)) ? plugin.app.vault.getFileByPath(sourcePath) : null);
 	return file ? { file, id: blockIdFromSubpath(subpath) } : null;
 }
 
-class EquationNumberChild extends MarkdownRenderChild implements Restorable {
+class EquationNumberChild extends MarkdownRenderChild {
 	private unloaded = false;
+	private hoverTarget: EquationTarget | null = null;
+	private lastPath: string | null = null;
 
 	constructor(
 		containerEl: HTMLElement,
@@ -188,32 +190,33 @@ class EquationNumberChild extends MarkdownRenderChild implements Restorable {
 	}
 
 	onload(): void {
+		if (this.plugin.stopped) return;
 		this.plugin.rendered.add(this);
 		const ref = this.plugin.numbers.onChange((path) => {
-			if (path === null || path === this.target()?.path) this.apply();
+			if (path === null || path === this.lastPath || path === this.target()?.path) this.apply();
 		});
 		this.register(() => this.plugin.numbers.offref(ref));
 		// Embeds are only attached to the document after post-processing; look again then.
-		window.requestAnimationFrame(() => {
-			if (!this.unloaded) this.apply();
-		});
+		const win = this.containerEl.win;
+		const frame = win.requestAnimationFrame(() => this.apply());
+		this.register(() => win.cancelAnimationFrame(frame));
 	}
 
 	onunload(): void {
 		this.unloaded = true;
+		setEquationNumber(this.containerEl, undefined);
 		this.plugin.rendered.delete(this);
 	}
 
 	apply(): void {
+		if (this.unloaded || this.plugin.stopped) return;
 		const target = this.target();
+		this.lastPath = target?.path ?? null;
 		setEquationNumber(this.containerEl, target ? this.plugin.numbers.get(target.path, target.id) : undefined);
 	}
 
-	restore(): void {
-		setEquationNumber(this.containerEl, undefined);
-	}
-
 	private target(): EquationTarget | null {
+		if (this.hoverTarget) return this.hoverTarget;
 		const embed = embedTarget(this.plugin, this.containerEl, this.sourcePath);
 		if (embed) {
 			const id = embed.id ?? this.fromSection?.id;
@@ -227,7 +230,8 @@ class EquationNumberChild extends MarkdownRenderChild implements Restorable {
 				? this.plugin.numbers.findUniqueIdByTex(this.sourcePath, this.sectionTex)
 				: null;
 			const id = resolveHoverEquationId(hoveredId, hoveredTex, this.sectionTex, uniqueByTex);
-			return id ? { path: this.sourcePath, id } : null;
+			if (id) this.hoverTarget = { path: this.sourcePath, id };
+			return this.hoverTarget;
 		}
 		return null;
 	}
@@ -249,7 +253,9 @@ function formatReferenceLinks(plugin: EquationRefsPlugin, el: HTMLElement, ctx: 
 	}
 }
 
-class ReferenceLinkChild extends MarkdownRenderChild implements Restorable {
+class ReferenceLinkChild extends MarkdownRenderChild {
+	private lastTargetPath: string | null = null;
+
 	constructor(
 		containerEl: HTMLElement,
 		private readonly plugin: EquationRefsPlugin,
@@ -262,19 +268,23 @@ class ReferenceLinkChild extends MarkdownRenderChild implements Restorable {
 	}
 
 	onload(): void {
+		if (this.plugin.stopped) return;
 		this.plugin.rendered.add(this);
 		const ref = this.plugin.numbers.onChange((path) => {
-			if (path === null || path === this.targetFile()?.path) this.apply();
+			if (path === null || path === this.lastTargetPath || path === this.targetFile()?.path) this.apply();
 		});
 		this.register(() => this.plugin.numbers.offref(ref));
 	}
 
 	onunload(): void {
 		this.plugin.rendered.delete(this);
+		this.restore();
 	}
 
 	apply(): void {
+		if (this.plugin.stopped) return;
 		const target = this.targetFile();
+		this.lastTargetPath = target?.path ?? null;
 		const label = target ? this.plugin.numbers.get(target.path, this.id) : undefined;
 		if (target && label) {
 			this.containerEl.setText(this.plugin.referenceText(this.sourcePath, target, label));
