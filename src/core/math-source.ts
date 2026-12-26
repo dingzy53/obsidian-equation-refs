@@ -96,12 +96,19 @@ export function scanMathBlocks(src: LineSource, from = 0, to = src.lineCount - 1
 	return blocks;
 }
 
-/** The block whose lines contain `line`, or which ends on the line just before it. */
-export function blockAtLine(blocks: readonly MathBlockInfo[], line: number): MathBlockInfo | null {
-	for (const block of blocks) {
-		if (block.startLine <= line && line <= block.endLine + 1) return block;
+/** A block widget can map to the line after its source. Prefer an exact match. */
+export function blockAtLine(blocks: readonly MathBlockInfo[], line: number, allowFollowingLine = true): MathBlockInfo | null {
+	let left = 0;
+	let right = blocks.length;
+	while (left < right) {
+		const mid = Math.floor((left + right) / 2);
+		if (blocks[mid]!.endLine < line) left = mid + 1;
+		else right = mid;
 	}
-	return null;
+	const current = blocks[left];
+	if (current && current.startLine <= line) return current;
+	const previous = blocks[left - 1];
+	return allowFollowingLine && previous && previous.endLine + 1 === line ? previous : null;
 }
 
 function frontmatterEnd(src: LineSource): number {

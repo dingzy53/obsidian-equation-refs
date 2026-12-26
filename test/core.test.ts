@@ -72,6 +72,16 @@ describe('scanMathBlocks', () => {
 		expect(scanMathBlocks(src, 5, 7).map((b) => b.id)).toEqual(['b']);
 	});
 
+	it('prefers adjacent equations and only accepts the extra line for block widgets', () => {
+		const blocks = scanMathBlocks(linesOf('$$ a $$ ^a\n$$ b $$ ^b\n$$\nc\n$$\n^c\n$$\nd\n$$\n^d'));
+		for (const [line, id] of [[1, 'b'], [2, 'c'], [6, 'd']] as const) {
+			expect(blockAtLine(blocks, line)?.id).toBe(id);
+			expect(blockAtLine(blocks, line, false)?.id).toBe(id);
+		}
+		expect(blockAtLine(blocks, 10, false)).toBeNull();
+		expect(blockAtLine(blocks, 10)?.id).toBe('d');
+	});
+
 	it('maps lines to blocks', () => {
 		const blocks = scanMathBlocks(linesOf(['$$', 'a', '$$', '^a', 'after'].join('\n')));
 		expect(blockAtLine(blocks, 0)?.id).toBe('a');

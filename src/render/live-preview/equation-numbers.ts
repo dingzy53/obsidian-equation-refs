@@ -69,9 +69,7 @@ class EquationNumbersView implements PluginValue {
 			if (!path) return [mathEl, undefined];
 			try {
 				const line = doc.lineAt(this.view.posAtDOM(mathEl)).number - 1;
-				let block = blockAtLine(this.blocks, line);
-				// Inline-rendered math must sit on the block's own lines, not just after it.
-				if (block && mathEl.closest('.cm-line') && line > block.endLine) block = null;
+				const block = blockAtLine(this.blocks, line, !mathEl.closest('.cm-line'));
 				const id = block?.id;
 				return [mathEl, id ? labelInDoc(this.plugin, path, doc, id) : undefined];
 			} catch {
