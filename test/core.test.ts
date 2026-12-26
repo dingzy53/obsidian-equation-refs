@@ -324,12 +324,12 @@ describe('pending reading-view math helpers', () => {
 		expect(expectedDisplayMathCount(null, -3)).toBe(0);
 	});
 
-	it('waits for all expected equations unless partial attachment is allowed', () => {
-		expect(shouldAttachPendingMath(0, 2, false)).toBe(false);
-		expect(shouldAttachPendingMath(0, 2, true)).toBe(false);
-		expect(shouldAttachPendingMath(1, 2, false)).toBe(false);
-		expect(shouldAttachPendingMath(2, 2, false)).toBe(true);
-		expect(shouldAttachPendingMath(1, 2, true)).toBe(true);
+	it('requires a complete set before assigning numbers by position', () => {
+		expect(expectedDisplayMathCount(1, 2)).toBe(2);
+		expect(shouldAttachPendingMath(0, 0)).toBe(false);
+		expect(shouldAttachPendingMath(0, 2)).toBe(false);
+		expect(shouldAttachPendingMath(1, 2)).toBe(false);
+		expect(shouldAttachPendingMath(2, 2)).toBe(true);
 	});
 });
 

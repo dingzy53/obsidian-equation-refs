@@ -8,14 +8,12 @@
  * Returns 0 when the section does not appear to contain top-level display math.
  */
 export function expectedDisplayMathCount(sourceBlockCount: number | null, placeholderCount: number): number {
-	if (sourceBlockCount !== null && sourceBlockCount > 0) return sourceBlockCount;
-	return Math.max(0, placeholderCount);
+	return Math.max(0, sourceBlockCount ?? 0, placeholderCount);
 }
 
 /**
  * Whether a pending section has enough rendered display math elements to attach equation numbers.
  */
-export function shouldAttachPendingMath(renderedCount: number, expectedCount: number, allowPartial: boolean): boolean {
-	if (renderedCount <= 0) return false;
-	return allowPartial || renderedCount >= Math.max(1, expectedCount);
+export function shouldAttachPendingMath(renderedCount: number, expectedCount: number): boolean {
+	return renderedCount >= Math.max(1, expectedCount);
 }

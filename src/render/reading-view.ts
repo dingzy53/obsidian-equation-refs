@@ -6,7 +6,7 @@
 import { MarkdownPostProcessor, MarkdownPostProcessorContext, MarkdownRenderChild, TFile, loadMathJax, parseLinktext } from 'obsidian';
 import type { Restorable } from '../constants';
 import { blockIdFromSubpath, isDefaultLinkText } from '../core/links';
-import { linesOf, normalizeEquationTex, resolveHoverEquationId, scanMathBlocks } from '../core/math-source';
+import { MathBlockInfo, linesOf, normalizeEquationTex, resolveHoverEquationId, scanMathBlocks } from '../core/math-source';
 import { expectedDisplayMathCount, shouldAttachPendingMath } from '../core/pending-math';
 import type EquationRefsPlugin from '../main';
 import { DISPLAY_MATH, DISPLAY_MATH_PLACEHOLDER, setEquationNumber } from './dom';
@@ -21,57 +21,64 @@ interface ChildOwner {
 }
 
 export function createReadingViewProcessor(plugin: EquationRefsPlugin): MarkdownPostProcessor {
+	// getSectionInfo supplies the whole document. Reuse the latest scan for
+	// subsequent sections, including their surrounding fence and list context.
+	let previous: string | null = null;
+	let all: MathBlockInfo[] = [];
 	return (el, ctx) => {
-		numberEquations(plugin, el, ctx);
+		const info = ctx.getSectionInfo(el);
+		let blocks: MathBlockInfo[] | null = null;
+		if (info) {
+			if (info.text !== previous) {
+				previous = info.text;
+				all = scanMathBlocks(linesOf(previous));
+			}
+			let left = 0;
+			let right = all.length;
+			while (left < right) {
+				const mid = Math.floor((left + right) / 2);
+				if (all[mid]!.startLine < info.lineStart) left = mid + 1;
+				else right = mid;
+			}
+			blocks = [];
+			for (let i = left; i < all.length && all[i]!.startLine <= info.lineEnd; i++) blocks.push(all[i]!);
+		}
+		numberEquations(plugin, el, ctx, blocks);
 		formatReferenceLinks(plugin, el, ctx);
 	};
 }
 
-function topLevelDisplayMath(el: HTMLElement): HTMLElement[] {
-	return Array.from(el.querySelectorAll<HTMLElement>(DISPLAY_MATH)).filter((m) => !isNested(m, el));
+function topLevel(el: HTMLElement, selector: string): HTMLElement[] {
+	return Array.from(el.querySelectorAll<HTMLElement>(selector)).filter((m) => !isNested(m, el));
 }
 
-function attachEquationNumbers(
+function numberEquations(
 	plugin: EquationRefsPlugin,
 	el: HTMLElement,
 	ctx: MarkdownPostProcessorContext,
-	mathEls: HTMLElement[],
-	owner: ChildOwner,
-	fallbackTargets?: (EquationTarget | null)[],
-	fallbackTexs?: string[],
+	blocks: MathBlockInfo[] | null,
 ): void {
-	const info = ctx.getSectionInfo(el);
-	const blocks = info ? scanMathBlocks(linesOf(info.text), info.lineStart, info.lineEnd) : null;
-	const targets = equationTargets(plugin, el, ctx, mathEls.length, blocks, fallbackTargets);
-	const sectionTexs = blocks?.length === mathEls.length
-		? blocks.map((b) => normalizeEquationTex(b.tex))
-		: fallbackTexs?.length === mathEls.length
-			? fallbackTexs
-			: [];
-	mathEls.forEach((mathEl, i) => {
-		// Apply synchronously as well, so that PDF export picks the number up right away.
-		const child = new EquationNumberChild(mathEl, plugin, ctx.sourcePath, targets[i] ?? null, sectionTexs[i] ?? null);
-		child.apply();
-		owner.addChild(child);
-	});
-}
+	const path = ctx.sourcePath;
+	const mathEls = topLevel(el, DISPLAY_MATH);
+	const placeholders = topLevel(el, DISPLAY_MATH_PLACEHOLDER);
+	const expected = expectedDisplayMathCount(blocks?.length ?? null, placeholders.length);
+	if (!expected && !mathEls.length) return;
 
-function numberEquations(plugin: EquationRefsPlugin, el: HTMLElement, ctx: MarkdownPostProcessorContext): void {
-	const mathEls = topLevelDisplayMath(el);
-	if (mathEls.length) {
-		attachEquationNumbers(plugin, el, ctx, mathEls, ctx);
-		return;
-	}
-
-	const info = ctx.getSectionInfo(el);
-	const blocks = info ? scanMathBlocks(linesOf(info.text), info.lineStart, info.lineEnd) : null;
-	const placeholders = Array.from(el.querySelectorAll<HTMLElement>(DISPLAY_MATH_PLACEHOLDER)).filter((m) => !isNested(m, el));
-	const expectedCount = expectedDisplayMathCount(blocks?.length ?? null, placeholders.length);
-	if (!expectedCount) return;
-
-	const fallbackTargets = blocks?.map((b) => (b.id ? { path: ctx.sourcePath, id: b.id } : null));
-	const fallbackTexs = blocks?.map((b) => normalizeEquationTex(b.tex));
-	ctx.addChild(new PendingMathChild(el, plugin, ctx, expectedCount, fallbackTargets, fallbackTexs));
+	const attach = (elements: HTMLElement[], owner: ChildOwner) => {
+		const aligned = blocks?.length === elements.length;
+		const ids = aligned ? blocks.map((block) => block.id)
+			: !blocks || el.closest('.print') ? plugin.numbers.equationIds(path) : null;
+		elements.forEach((mathEl, i) => {
+			// Do not shift every subsequent label if MathJax omitted a row.
+			const id = ids?.length === elements.length ? ids[i] : null;
+			const tex = aligned ? normalizeEquationTex(blocks[i]!.tex) : null;
+			const child = new EquationNumberChild(mathEl, plugin, path, id ? { path, id } : null, tex);
+			child.apply(); // PDF export reads the DOM synchronously.
+			owner.addChild(child);
+		});
+	};
+	if (shouldAttachPendingMath(mathEls.length, expected)) attach(mathEls, ctx);
+	else ctx.addChild(new PendingMathChild(el, plugin, expected, attach));
 }
 
 /** Math inside quotes, callouts, lists, tables or nested embeds is not a top-level equation. */
@@ -82,57 +89,41 @@ function isNested(node: HTMLElement, root: HTMLElement): boolean {
 	return false;
 }
 
-/** The block ID of each top-level display equation in `el`, in order. */
-function equationTargets(
-	plugin: EquationRefsPlugin,
-	el: HTMLElement,
-	ctx: MarkdownPostProcessorContext,
-	count: number,
-	blocks: ReturnType<typeof scanMathBlocks> | null,
-	fallbackTargets?: (EquationTarget | null)[],
-): (EquationTarget | null)[] {
-	const path = ctx.sourcePath;
-
-	// Normal case: read the IDs from the section's own source.
-	if (blocks) {
-		if (blocks.length === count) return blocks.map((b) => (b.id ? { path, id: b.id } : null));
-	} else if (fallbackTargets?.length === count) {
-		return fallbackTargets;
-	}
-
-	// Whole document at once (PDF export): match equations to the note's math sections by order.
-	const isPdfExport = el.parentElement?.hasClass('print') ?? false;
-	if (blocks && !isPdfExport) return [];
-	const ids = plugin.numbers.equationIds(path);
-	if (ids?.length === count) return ids.map((id) => (id ? { path, id } : null));
-
-	return [];
-}
-
 class PendingMathChild extends MarkdownRenderChild implements Restorable {
 	private observer: MutationObserver | null = null;
 	private rafId: number | null = null;
+	private timer: number | null = null;
 	private stopped = false;
 
 	constructor(
 		containerEl: HTMLElement,
 		private readonly plugin: EquationRefsPlugin,
-		private readonly ctx: MarkdownPostProcessorContext,
-		private readonly expectedCount: number,
-		private readonly fallbackTargets?: (EquationTarget | null)[],
-		private readonly fallbackTexs?: string[],
+		private readonly expected: number,
+		private readonly attach: (elements: HTMLElement[], owner: ChildOwner) => void,
 	) {
 		super(containerEl);
 	}
 
 	onload(): void {
 		this.plugin.rendered.add(this);
-		if (this.tryAttach(false)) return;
-
-		this.observer = new MutationObserver(() => {
-			this.tryAttach(false);
+		this.tryAttach();
+		if (this.stopped) return;
+		const win = this.containerEl.win;
+		const Observer = this.containerEl.doc.defaultView?.MutationObserver ?? MutationObserver;
+		this.observer = new Observer(() => {
+			if (this.stopped || this.rafId !== null) return;
+			this.rafId = win.requestAnimationFrame(() => {
+				this.rafId = null;
+				this.tryAttach();
+			});
 		});
 		this.observer.observe(this.containerEl, { childList: true, subtree: true });
+		// A malformed equation or missing renderer must not keep a subtree
+		// observer alive for the lifetime of an open note.
+		this.timer = win.setTimeout(() => {
+			this.tryAttach();
+			this.stop();
+		}, 5000);
 		void this.waitForMathJax();
 	}
 
@@ -146,14 +137,12 @@ class PendingMathChild extends MarkdownRenderChild implements Restorable {
 
 	private stop(): void {
 		this.stopped = true;
-		if (this.observer) {
-			this.observer.disconnect();
-			this.observer = null;
-		}
-		if (this.rafId !== null) {
-			window.cancelAnimationFrame(this.rafId);
-			this.rafId = null;
-		}
+		this.observer?.disconnect();
+		this.observer = null;
+		const win = this.containerEl.win;
+		if (this.rafId !== null) win.cancelAnimationFrame(this.rafId);
+		if (this.timer !== null) win.clearTimeout(this.timer);
+		this.rafId = this.timer = null;
 		this.plugin.rendered.delete(this);
 	}
 
@@ -161,27 +150,18 @@ class PendingMathChild extends MarkdownRenderChild implements Restorable {
 		try {
 			await loadMathJax();
 		} catch {
+			this.stop();
 			return;
 		}
-		if (this.stopped || this.tryAttach(false)) return;
-		this.rafId = window.requestAnimationFrame(() => {
-			this.rafId = null;
-			if (this.stopped || this.tryAttach(false)) return;
-			this.rafId = window.requestAnimationFrame(() => {
-				this.rafId = null;
-				if (!this.stopped) this.tryAttach(true);
-			});
-		});
+		this.tryAttach();
 	}
 
-	private tryAttach(allowPartial: boolean): boolean {
-		if (this.stopped) return true;
-		const mathEls = topLevelDisplayMath(this.containerEl);
-		if (!shouldAttachPendingMath(mathEls.length, this.expectedCount, allowPartial)) return false;
-
+	private tryAttach(): void {
+		if (this.stopped) return;
+		const mathEls = topLevel(this.containerEl, DISPLAY_MATH);
+		if (!shouldAttachPendingMath(mathEls.length, this.expected)) return;
 		this.stop();
-		attachEquationNumbers(this.plugin, this.containerEl, this.ctx, mathEls, this, this.fallbackTargets, this.fallbackTexs);
-		return true;
+		this.attach(mathEls, this);
 	}
 }
 

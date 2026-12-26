@@ -1,0 +1,123 @@
+import type { MarkdownPostProcessorContext } from 'obsidian';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type EquationRefsPlugin from '../src/main';
+import { DISPLAY_MATH } from '../src/render/dom';
+import { createReadingViewProcessor } from '../src/render/reading-view';
+
+const { loadMathJax } = vi.hoisted(() => ({ loadMathJax: vi.fn(async () => {}) }));
+interface Child { onload(): void; unload(): void }
+
+vi.mock('obsidian', () => ({
+	loadMathJax,
+	parseLinktext: (text: string) => ({ path: text.split('#')[0], subpath: text.slice(text.indexOf('#')) }),
+	MarkdownRenderChild: class {
+		containerEl: HTMLElement;
+		cleanup: (() => void)[] = [];
+		constructor(el: HTMLElement) { this.containerEl = el; }
+		addChild(child: Child) { child.onload(); this.register(() => child.unload()); }
+		register(fn: () => void) { this.cleanup.push(fn); }
+		onunload() {}
+		unload() {
+			this.onunload();
+			for (const fn of this.cleanup.splice(0)) fn();
+		}
+	},
+}));
+
+beforeEach(() => {
+	vi.useFakeTimers();
+	vi.stubGlobal('window', { requestAnimationFrame: (fn: () => void) => setTimeout(fn, 16) });
+});
+afterEach(() => {
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+});
+
+const win = {
+	setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
+	clearTimeout: (id: number) => clearTimeout(id),
+	requestAnimationFrame: (fn: () => void) => setTimeout(fn, 16),
+	cancelAnimationFrame: (id: number) => clearTimeout(id),
+};
+
+class Element {
+	win = win;
+	textContent = '';
+	attrs = new Map<string, string>();
+	classes = new Set<string>();
+	closest(_query: string): Element | null { return null; }
+	getAttribute(key: string) { return this.attrs.get(key) ?? null; }
+	setAttribute(key: string, value: string) { this.attrs.set(key, value); }
+	removeAttribute(key: string) { this.attrs.delete(key); }
+	addClass(name: string) { this.classes.add(name); }
+	removeClass(name: string) { this.classes.delete(name); }
+	setText(value: string) { this.textContent = value; }
+}
+
+function fixture(count: number) {
+	const disconnect = vi.fn();
+	let mutate = () => {};
+	class Observer {
+		constructor(fn: () => void) { mutate = fn; }
+		observe() {}
+		disconnect = disconnect;
+	}
+	const elements = Array.from({ length: count }, () => new Element());
+	const links: Element[] = [];
+	const root = {
+		win, doc: { defaultView: { MutationObserver: Observer } },
+		closest: () => null,
+		querySelectorAll: (query: string) => query === DISPLAY_MATH ? elements : query.startsWith('a.') ? links : [],
+	};
+	const listeners = new Set<(path: string | null) => void>();
+	const plugin = {
+		rendered: new Set<Child>(),
+		numbers: {
+			onChange: (fn: (path: string | null) => void) => { listeners.add(fn); return fn; },
+			offref: (fn: (path: string | null) => void) => listeners.delete(fn),
+			get: (_path: string, id: string) => ({ text: id === 'a' ? '1' : '2', tagged: false }),
+		},
+	};
+	const ctx = {
+		getSectionInfo: () => ({ text: '$$ a $$ ^a\n$$ b $$ ^b', lineStart: 0, lineEnd: 1 }),
+		sourcePath: 'Note.md',
+		addChild: (child: Child) => child.onload(),
+	};
+	const process = createReadingViewProcessor(plugin as unknown as EquationRefsPlugin);
+	const render = () => process(root as unknown as HTMLElement, ctx as unknown as MarkdownPostProcessorContext);
+	return { render, disconnect, elements, links, mutate: () => mutate(), listeners, plugin };
+}
+
+it('waits for all displays even when the first equation is already present', async () => {
+	const f = fixture(1);
+	await f.render();
+	await vi.advanceTimersByTimeAsync(100);
+	expect(f.disconnect).not.toHaveBeenCalled();
+	f.elements.push(new Element());
+	f.mutate();
+	f.mutate();
+	await vi.advanceTimersByTimeAsync(100);
+	expect(f.disconnect).toHaveBeenCalledOnce();
+	expect(f.elements.map((el) => el.getAttribute('data-eq-number'))).toEqual(['(1)', '(2)']);
+	expect(f.listeners.size).toBe(2);
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+it('disconnects even if no display ever renders', async () => {
+	const f = fixture(0);
+	await f.render();
+	await vi.advanceTimersByTimeAsync(5000);
+	expect(f.disconnect).toHaveBeenCalledOnce();
+	expect(f.plugin.rendered.size).toBe(0);
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+it('stops immediately if MathJax fails to load', async () => {
+	loadMathJax.mockRejectedValueOnce(new Error('offline'));
+	const f = fixture(0);
+	await f.render();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(f.disconnect).toHaveBeenCalledOnce();
+	expect(f.plugin.rendered.size).toBe(0);
+	expect(vi.getTimerCount()).toBe(0);
+});

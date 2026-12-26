@@ -64,12 +64,6 @@ async function expectEquationsAndLinks(numbers: (string | null)[], links: string
 }
 
 describe('Equation Refs E2E', function () {
-	before(async function () {
-		await browser.executeObsidian(async ({ obsidian }) => {
-			await obsidian.loadMathJax();
-		});
-	});
-
 	beforeEach(async function () {
 		await obsidianPage.resetVault('test-vault');
 	});
