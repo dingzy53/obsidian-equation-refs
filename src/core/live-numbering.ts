@@ -3,20 +3,24 @@
  */
 
 import { findBlockLinks } from './links';
-import { linesOf, scanMathBlocks } from './math-source';
-import { EquationLabel, EquationSource, numberEquations } from './numbering';
+import { LineSource, MathBlockInfo, linesOf, scanMathBlocks } from './math-source';
+import { EquationLabel, numberEquations } from './numbering';
 
 export interface NoteEquations {
 	/** Top-level display equations in document order. */
-	equations: EquationSource[];
+	equations: MathBlockInfo[];
 	/** Block IDs linked from the note itself with `[[#^id]]`. */
 	linked: Set<string>;
 }
 
 /** Read the equations and same-note block links out of a note's text. */
-export function readNoteEquations(text: string): NoteEquations {
-	const equations = scanMathBlocks(linesOf(text)).map(({ id, tex }) => ({ id, tex }));
-	const linked = new Set(findBlockLinks(text).filter((link) => !link.path).map((link) => link.id));
+export function readNoteEquations(text: string | LineSource): NoteEquations {
+	const linked = new Set<string>();
+	const src = typeof text === 'string' ? linesOf(text) : text;
+	const equations = scanMathBlocks(src, 0, src.lineCount - 1, (prose) => {
+		if (!prose.includes('#^')) return;
+		for (const link of findBlockLinks(prose, true)) if (!link.path) linked.add(link.id);
+	});
 	return { equations, linked };
 }
 

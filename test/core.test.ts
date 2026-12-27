@@ -11,7 +11,7 @@ import {
 	stripTexComments,
 } from '../src/core/math-source';
 import { numberEquations, sameLabels } from '../src/core/numbering';
-import { blockIdFromSubpath, findBlockLinks, unnumberedLinkText } from '../src/core/links';
+import { blockIdFromSubpath, findBlockLinks, isDefaultLinkText, unnumberedLinkText } from '../src/core/links';
 import { formatReference, validateTemplate } from '../src/core/format';
 import { numberNoteEquations, readNoteEquations } from '../src/core/live-numbering';
 import { expectedDisplayMathCount, shouldAttachPendingMath } from '../src/core/pending-math';
@@ -63,6 +63,22 @@ describe('scanMathBlocks', () => {
 		expect(ids('~~~ a`b', ...block, '~~~')).toEqual(['x']);
 	});
 
+	it('counts displays in prose for print alignment but numbers only standalone equations', () => {
+		const note = 'Recall $$a$$ and $$b$$ here.\nHere is:\n$$ x $$ ^X\n$$ y $$ ^Y';
+		expect(scanMathBlocks(linesOf(note)).map((b) => b.id)).toEqual([null, null, 'x', 'y']);
+	});
+
+	it('recognizes list continuations and ignores quoted and list code samples', () => {
+		const src = linesOf('- item\n  $$\n  a\n  $$\n  ^a\n1. next\n   $$ b $$ ^b\n> $$ c $$ ^c\n$$ d $$ ^d');
+		expect(scanMathBlocks(src).map((b) => b.id)).toEqual(['d']);
+		expect(scanMathBlocks(src, 1, 6)).toEqual([]);
+	});
+
+	it('keeps escaped dollars and comments inside a multiline display', () => {
+		const src = linesOf('$$\na % $$ comment\nb \\$$\n$$\n^Eq\n$$ x $$ ^Next');
+		expect(scanMathBlocks(src).map((b) => b.id)).toEqual(['eq', 'next']);
+	});
+
 	it('stops at an unclosed block', () => {
 		expect(scanMathBlocks(linesOf('$$\na\nb'))).toEqual([]);
 	});
@@ -70,6 +86,16 @@ describe('scanMathBlocks', () => {
 	it('limits the scan to a line range but looks past it for the ID', () => {
 		const src = linesOf(['$$', 'a', '$$', '^a', '', '$$', 'b', '$$', '^b'].join('\n'));
 		expect(scanMathBlocks(src, 5, 7).map((b) => b.id)).toEqual(['b']);
+	});
+
+	it('prefers adjacent equations and only accepts the extra line for block widgets', () => {
+		const blocks = scanMathBlocks(linesOf('$$ a $$ ^a\n$$ b $$ ^b\n$$\nc\n$$\n^c\n$$\nd\n$$\n^d'));
+		for (const [line, id] of [[1, 'b'], [2, 'c'], [6, 'd']] as const) {
+			expect(blockAtLine(blocks, line)?.id).toBe(id);
+			expect(blockAtLine(blocks, line, false)?.id).toBe(id);
+		}
+		expect(blockAtLine(blocks, 10, false)).toBeNull();
+		expect(blockAtLine(blocks, 10)?.id).toBe('d');
 	});
 
 	it('maps lines to blocks', () => {
@@ -104,9 +130,9 @@ describe('classifyEquation', () => {
 	it('keeps tags without nested braces as written', () => {
 		expect(tagOf('x \\tag{1.2}')).toBe('1.2');
 		expect(tagOf('x \\tag { a b }')).toBe('a b');
-		expect(tagOf('x \\tag{}')).toBe('');
+		expect(tagOf('x \\tag{}')).toBe('none');
 		expect(tagOf('x \\tag{$\\ast$}')).toBe('$\\ast$');
-		expect(tagOf('x \\\\tag{A}')).toBe('A');
+		expect(tagOf('x \\\\tag{A}')).toBe('auto');
 		expect(tagOf('x \\tag{A} \\tag{B}')).toBe('A');
 		expect(tagOf('x \\tagged{A}')).toBe('auto');
 	});
@@ -125,9 +151,21 @@ describe('classifyEquation', () => {
 		expect(tagOf('x \\tag{$x_{12}$}')).toBe('$x_{12}$');
 		expect(tagOf('x \\tag{\\text{$x_{12}$}}')).toBe('$x_{12}$');
 		expect(tagOf('x \\tag{\\textcolor{red}{A}}')).toBe('\\textcolor{red}{A}');
-		expect(tagOf('x \\tag{a\\}b}')).toBe('a\\}b');
-		expect(tagOf('x \\tag{\\text{a\\{b}}')).toBe('a\\{b');
-		expect(tagOf('x \\tag{\\text{}}')).toBe('\\text{}');
+		expect(tagOf('x \\tag{a\\}b}')).toBe('a}b');
+		expect(tagOf('x \\tag{\\text{a\\{b}}')).toBe('a{b');
+		expect(tagOf('x \\tag{\\text{}}')).toBe('none');
+	});
+
+	it('handles escaped control words and literal text in tags', () => {
+		expect(tagOf(String.raw`x \\notag`)).toBe('auto');
+		expect(tagOf(String.raw`x \\\tag * {\mbox{A\_1 \& \{b\} \%}}`)).toBe('A_1 & {b} %');
+		expect(tagOf(String.raw`x \tag{\textnormal{\emph{test}}}`)).toBe('test');
+		expect(tagOf(String.raw`x \tag{\\text{A}}`)).toBe(String.raw`\\text{A}`);
+	});
+
+	it('only suppresses the whole alignment if every row opts out', () => {
+		expect(tagOf(String.raw`\begin{align}a &= b \notag \\ &= c\end{align}`)).toBe('auto');
+		expect(tagOf(String.raw`\begin{gather*}a \nonumber \\[4pt] b \notag \end{gather*}`)).toBe('none');
 	});
 
 	it('ignores unclosed and commented tags', () => {
@@ -177,6 +215,22 @@ describe('numberEquations', () => {
 });
 
 describe('links', () => {
+	it('counts aliases without replacing them or literal references', () => {
+		const text = String.raw`\[[#^skip]] [[#^Sq|See ^Sq above]] [custom](#^Sq) ![image](#^no) [[#^MiX]]`;
+		expect(findBlockLinks(text).map((l) => l.linktext)).toEqual(['#^MiX']);
+		expect(findBlockLinks(text, true).map((l) => l.id)).toEqual(['sq', 'sq', 'mix']);
+		expect(isDefaultLinkText('See ^Sq above', 'Note', 'sq')).toBe(false);
+		expect(isDefaultLinkText('Note > ^Sq', 'folder/Note.md', 'sq')).toBe(true);
+		const note = readNoteEquations('$$ x $$ ^sQ\n' + text);
+		expect(numberNoteEquations(note).get('sq')?.text).toBe('1');
+	});
+
+	it('accepts generated Markdown labels and decodes vault paths only', () => {
+		const text = '[prior](file.md) [My Note > ^X](My%20Note.md#^X) [^a](#^a) [^b](bad%#^b) [^c](https://host/#^c)';
+		expect(findBlockLinks(text).map((link) => [link.path, link.id])).toEqual([['My Note.md', 'x'], ['', 'a']]);
+		expect(blockIdFromSubpath('#^A-B')).toBe('a-b');
+	});
+
 	it('parses block subpaths', () => {
 		expect(blockIdFromSubpath('#^abc-1')).toBe('abc-1');
 		expect(blockIdFromSubpath('#heading')).toBeNull();
@@ -209,6 +263,17 @@ describe('format', () => {
 describe('live note numbering', () => {
 	const labels = (text: string, elsewhere?: (id: string) => boolean) =>
 		Object.fromEntries([...numberNoteEquations(readNoteEquations(text), elsewhere)].map(([id, l]) => [id, l.text]));
+
+	it('excludes inline code, comments, frontmatter, math and code fences from live numbers', () => {
+		const text = [
+			'---', 'value: "[[#^yaml]]"', '---', '$$ x $$ ^x', '$$ y $$ ^y',
+			'`[[#^x]]` `` [[#^x]] ``', '%% [[#^x]]', '[[#^x]] %% <!-- [[#^x]] -->',
+			'```md', '[[#^x]]', '```', '- ~~~', '  [[#^x]]', '  ~~~',
+			'    [[#^list]]', 'end of list', '', '    [[#^x]]', '$[[#^x]]$', '$$ [[#^x]] $$', 'see [[#^Y|alias]]',
+		].join('\n');
+		expect([...readNoteEquations(text).linked]).toEqual(['list', 'y']);
+		expect(numberNoteEquations(readNoteEquations(text)).get('y')?.text).toBe('1');
+	});
 
 	it('numbers an equation linked from the same note', () => {
 		const text = ['$$', 'a^2 + b^2 = c^2', '$$', '^pyth', '', 'Pythagoras: [[#^pyth]].'].join('\n');
@@ -259,12 +324,12 @@ describe('pending reading-view math helpers', () => {
 		expect(expectedDisplayMathCount(null, -3)).toBe(0);
 	});
 
-	it('waits for all expected equations unless partial attachment is allowed', () => {
-		expect(shouldAttachPendingMath(0, 2, false)).toBe(false);
-		expect(shouldAttachPendingMath(0, 2, true)).toBe(false);
-		expect(shouldAttachPendingMath(1, 2, false)).toBe(false);
-		expect(shouldAttachPendingMath(2, 2, false)).toBe(true);
-		expect(shouldAttachPendingMath(1, 2, true)).toBe(true);
+	it('requires a complete set before assigning numbers by position', () => {
+		expect(expectedDisplayMathCount(1, 2)).toBe(2);
+		expect(shouldAttachPendingMath(0, 0)).toBe(false);
+		expect(shouldAttachPendingMath(0, 2)).toBe(false);
+		expect(shouldAttachPendingMath(1, 2)).toBe(false);
+		expect(shouldAttachPendingMath(2, 2)).toBe(true);
 	});
 });
 

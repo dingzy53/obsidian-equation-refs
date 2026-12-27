@@ -42,7 +42,7 @@ You can also open the plugin's page: [community.obsidian.md/plugins/equation-ref
 
 ## Usage
 
-Give a display equation a block ID, then link to it:
+Give a display equation a block ID, then link to it.
 
 ```md
 $$
@@ -57,15 +57,16 @@ See [[Maxwell#^gauss|Gauss's law]].    → aliased links are left unchanged
 
 You don't have to type the ID yourself. Type `[[Maxwell#^`, and Obsidian's link suggestions list the note's blocks and create the `^id` for you.
 
-In Live Preview, a reference shows its number until you move the cursor into it. Then it shows the raw link so you can edit it. Click a reference to open it, and Ctrl/Cmd-hover to preview it.
+In Live Preview, a reference shows its number until you move the cursor into it. Then it shows the raw link so you can edit it. Click a reference or focus it and press **Enter** to open it. Ctrl/Cmd-hover previews the target.
 
 ## Numbering rules
 
 - An equation gets a number only if at least one link anywhere in the vault points to it. A link from the same note counts. Embeds (`![[…]]`) don't count, because they aren't references.
+- Block IDs match regardless of letter case. Both `[[Maxwell#^gauss]]` and `[Maxwell > ^gauss](Maxwell.md#^gauss)` count. Custom link text stays intact.
 - Numbers are 1, 2, 3, … in document order, counting only numbered equations. The count restarts in each note.
 - `\tag{x}` is respected. References show `(x)`, and the equation doesn't use up a number.
 - References show a tag as plain text: `\tag{\text{A}}` or `\tag{\textbf{A}}` shows as `(A)`.
-- `\notag` or `\nonumber` keeps an equation unnumbered even if it is linked.
+- `\notag` or `\nonumber` keeps an equation unnumbered even if it is linked. In `align`, `gather` or `eqnarray`, mark every row to suppress the whole block. An empty `\tag{}` suppresses a label too.
 - In Live Preview, a same-note `[[#^id]]` with no equation number shows as `#^id` instead of blank text.
 - Adding or removing a link anywhere updates the numbers in open notes automatically.
 
@@ -73,10 +74,10 @@ In Live Preview, a reference shows its number until you move the cursor into it.
 
 | Setting | Default | Placeholders |
 |---|---|---|
-| Same-note reference format | `({n})` | `{n}` is the number |
+| Same-note reference format | `({n})` | `{n}` is the number, `{note}` is the note name |
 | Other-note reference format | `{note} ({n})` | `{n}` is the number, `{note}` is the note name |
 
-Example: set the other-note format to `{note}, eq. ({n})` to get `Maxwell, eq. (1)`.
+Set the other-note format to `{note}, eq. ({n})` to get `Maxwell, eq. (1)`.
 
 ## Styling
 
@@ -112,14 +113,22 @@ Numbered equations have the class `eqref-numbered`, and the number is in their `
 ## Development
 
 ```sh
-npm install
+npm ci
 npm run dev     # rebuild main.js on change
 npm run build   # type-check and production build
 npm run lint    # eslint with eslint-plugin-obsidianmd (the rules the community review uses)
-npm test        # unit tests for src/core
+npm run lint:review
+npm run check:mobile
+npm test        # parsing, rendering and indexing tests
 ```
 
 `test-vault/` has example notes. Open it as a vault and link the build output into `test-vault/.obsidian/plugins/equation-refs/`. See [PLAN.md](PLAN.md) for the design.
+
+Use `npm run test:e2e` for the desktop suite and `npm run test:e2e:mobile` for mobile emulation. Run with a display or Xvfb on Linux.
+
+### Releasing
+
+Run `npm version patch`, `minor` or `major`. Push the resulting bare version tag to trigger the release workflow. It checks the versions, runs the local checks and publishes `main.js`, `manifest.json` and `styles.css`.
 
 ## Credits
 

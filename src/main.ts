@@ -1,5 +1,5 @@
-import { Events, Plugin, TFile, parseLinktext } from 'obsidian';
-import { HOVER_SOURCE, Restorable } from './constants';
+import { Events, MarkdownRenderChild, Plugin, TFile, parseLinktext } from 'obsidian';
+import { HOVER_SOURCE } from './constants';
 import { formatReference } from './core/format';
 import { blockIdFromSubpath } from './core/links';
 import { EquationLabel } from './core/numbering';
@@ -7,16 +7,20 @@ import { EquationNumbers } from './index/equation-numbers';
 import { equationNumbersInEditor } from './render/live-preview/equation-numbers';
 import { referenceLinksInEditor } from './render/live-preview/reference-links';
 import { createReadingViewProcessor } from './render/reading-view';
-import { DEFAULT_SETTINGS, EquationRefsSettings, EquationRefsSettingTab, readSettings } from './settings';
+import { DEFAULT_SETTINGS, EquationRefsSettings, readSettings } from './core/settings-model';
+import { EquationRefsSettingTab } from './settings';
 
 export default class EquationRefsPlugin extends Plugin {
 	settings: EquationRefsSettings = { ...DEFAULT_SETTINGS };
 	numbers!: EquationNumbers;
-	readonly rendered = new Set<Restorable>();
+	readonly rendered = new Set<MarkdownRenderChild>();
+	stopped = false;
+	private saveQueue = Promise.resolve();
 	private readonly hoveredBlocks = new Map<string, string>();
 
 	async onload(): Promise<void> {
 		this.settings = readSettings(await this.loadData());
+		if (this.stopped) return;
 		this.numbers = this.addChild(new EquationNumbers(this.app));
 
 		this.addSettingTab(new EquationRefsSettingTab(this.app, this));
@@ -28,14 +32,20 @@ export default class EquationRefsPlugin extends Plugin {
 	}
 
 	onunload(): void {
-		for (const item of this.rendered) item.restore();
+		this.stopped = true;
+		for (const item of this.rendered) item.unload();
 		this.rendered.clear();
 		this.hoveredBlocks.clear();
 	}
 
 	async saveSettings(): Promise<void> {
-		await this.saveData(this.settings);
-		this.numbers.refreshAll();
+		const snapshot = { ...this.settings };
+		const saved = this.saveQueue.then(() => this.saveData(snapshot));
+		this.saveQueue = saved.catch((error: unknown) => {
+			console.error('Equation Refs: could not save preferences', error);
+		});
+		await saved;
+		if (!this.stopped) this.numbers.refreshAll();
 	}
 
 	/** Last block ID hovered for `path`, used to number multi-line block hover popovers. */
@@ -53,8 +63,15 @@ export default class EquationRefsPlugin extends Plugin {
 			: this.app.vault.getFileByPath(sourcePath);
 		if (!target) return;
 		const id = blockIdFromSubpath(subpath);
-		if (id) this.hoveredBlocks.set(target.path, id);
-		else this.hoveredBlocks.delete(target.path);
+		this.hoveredBlocks.delete(target.path);
+		if (!id) return;
+		this.hoveredBlocks.set(target.path, id);
+		// A newly attached popover captures its own target. Keep only a
+		// small recent history for popovers that have not mounted yet.
+		if (this.hoveredBlocks.size > 32) {
+			const oldest = this.hoveredBlocks.keys().next().value;
+			if (oldest !== undefined) this.hoveredBlocks.delete(oldest);
+		}
 	}
 
 	/** The text shown for a link from `sourcePath` to an equation in `target`. */

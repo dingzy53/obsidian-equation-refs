@@ -10,17 +10,27 @@ body {
 }
 
 /* Set only on display math (mjx-container[display="true"]) by the plugin. */
-.MathJax.eqref-numbered {
-	position: relative;
-	padding-inline: var(--eqref-number-gutter);
+mjx-container.MathJax.eqref-numbered[display="true"] {
+	display: grid;
+	grid-template-columns: minmax(var(--eqref-number-gutter), 1fr) max-content minmax(var(--eqref-number-gutter), 1fr);
+	align-items: center;
+	box-sizing: border-box;
+	overflow-x: auto;
+	max-width: 100%;
+}
+
+.MathJax.eqref-numbered > mjx-math,
+.MathJax.eqref-numbered > svg {
+	grid-column: 2;
+	grid-row: 1;
 }
 
 .MathJax.eqref-numbered::after {
 	content: attr(data-eq-number);
-	position: absolute;
-	right: 0;
-	top: 50%;
-	transform: translateY(-50%);
+	grid-column: 3;
+	grid-row: 1;
+	justify-self: end;
+	padding-inline-start: 0.3em;
 	font-family: var(--eqref-number-font);
 	font-size: var(--eqref-number-size);
 	font-style: normal;
@@ -30,4 +40,20 @@ body {
 
 .cm-hmd-internal-link.eqref-link {
 	cursor: var(--cursor-link, pointer);
+}
+
+.cm-hmd-internal-link.eqref-link:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 2px;
+}
+
+body.is-mobile {
+	--eqref-number-gutter: 2.2em;
+}
+
+@media print {
+	mjx-container.MathJax.eqref-numbered[display="true"] {
+		overflow: visible;
+		page-break-inside: avoid;
+	}
 }
